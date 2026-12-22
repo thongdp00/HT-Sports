@@ -1,0 +1,6 @@
+{
+  "name": "HT Sports",
+  "description": "Ứng dụng xem thể thao trực tiếp HT Sports tối ưu cho Android TV/TV Box với giao diện TV trực quan, chuyển kênh mượt mà, chống lag mạng yếu và trọn bộ mã nguồn Android (Kotlin, ExoPlayer).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.HTSports" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#08101C</item>
+    </style>
+    <style name="Theme.HTSports.Fullscreen" parent="Theme.HTSports">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+</resources>

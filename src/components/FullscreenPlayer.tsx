@@ -1,0 +1,453 @@
+import { useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  Wifi,
+} from 'lucide-react';
+import type { MatchItem, NetworkProfile } from '../shared/types';
+import { TeamBadge } from './TeamBadge';
+
+interface FullscreenPlayerProps {
+  match: MatchItem;
+  playlist: MatchItem[];
+  networkProfile: NetworkProfile;
+  onNetworkProfileChange: (profile: NetworkProfile) => void;
+  onSwitchMatch: (next: MatchItem) => void;
+  onClose: () => void;
+}
+
+const PROFILE_LABELS: Record<NetworkProfile, string> = {
+  weak: 'Wi-Fi yếu',
+  auto: 'Tự động',
+  hd: 'Ưu tiên HD',
+};
+
+export function FullscreenPlayer({
+  match,
+  playlist,
+  networkProfile,
+  onNetworkProfileChange,
+  onSwitchMatch,
+  onClose,
+}: FullscreenPlayerProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const [streamIdx, setStreamIdx] = useState(0);
+  const [statusText, setStatusText] = useState('Đang kết nối luồng phát…');
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [showStreamInfo, setShowStreamInfo] = useState(false);
+
+  const currentStream = match.streams[streamIdx] ?? match.streams[0];
+  const currentMatchPos = playlist.findIndex((m) => m.id === match.id);
+
+  // Reset server index when switching match
+  useEffect(() => {
+    setStreamIdx(0);
+    setPlaybackError(null);
+    setStatusText(`Đang chuyển kênh: ${match.title}`);
+  }, [match.id, match.title]);
+
+  const closingRef = useRef(false);
+  const pushedHistoryRef = useRef(false);
+  const hadNativeFsRef = useRef(false);
+
+  const closeOnce = (fromPopState = false) => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => undefined);
+    }
+    if (!fromPopState && pushedHistoryRef.current && window.history.state?.htPlayer) {
+      window.history.back();
+    }
+    onClose();
+  };
+
+  // Auto-enter fullscreen cleanly and ensure 1 single Back / Escape press returns to match list
+  useEffect(() => {
+    const el = containerRef.current;
+
+    if (!window.history.state?.htPlayer) {
+      window.history.pushState({ htPlayer: true }, '');
+      pushedHistoryRef.current = true;
+    }
+
+    if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+      el.requestFullscreen().catch(() => {
+        // Fallback smoothly to full-viewport CSS fullscreen inside sandboxed iframes
+      });
+    }
+
+    const onFsChange = () => {
+      const nowFs = Boolean(document.fullscreenElement);
+      setIsNativeFullscreen(nowFs);
+      if (nowFs) {
+        hadNativeFsRef.current = true;
+      } else if (hadNativeFsRef.current && !closingRef.current) {
+        // User pressed Escape/Back to exit native fullscreen -> return directly to match selection in 1 press
+        closeOnce(false);
+      }
+    };
+
+    const onPopState = () => {
+      if (!closingRef.current) {
+        closeOnce(true);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('popstate', onPopState);
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => undefined);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keyboard / Android TV remote handling inside fullscreen player
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'BrowserBack') {
+        e.preventDefault();
+        closeOnce(false);
+      } else if (e.key === 'ArrowUp' || e.key === 'ChannelUp') {
+        e.preventDefault();
+        stepMatch(-1);
+      } else if (e.key === 'ArrowDown' || e.key === 'ChannelDown') {
+        e.preventDefault();
+        stepMatch(1);
+      } else {
+        revealControls();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const revealControls = () => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => setControlsVisible(false), 8000);
+  };
+
+  useEffect(() => {
+    revealControls();
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [match.id, streamIdx]);
+
+  // Reuse <video> element and re-attach hls.js cleanly for lag-free channel switching
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !currentStream) return;
+
+    setPlaybackError(null);
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    const params = new URLSearchParams({ url: currentStream.url });
+    if (currentStream.headers['Referer']) params.set('ref', currentStream.headers['Referer']);
+    if (currentStream.headers['User-Agent']) params.set('ua', currentStream.headers['User-Agent']);
+    const proxyUrl = `/api/stream-proxy?${params.toString()}`;
+
+    const isHls = currentStream.format === 'hls' || currentStream.url.toLowerCase().includes('.m3u8');
+
+    if (isHls && Hls.isSupported()) {
+      const config =
+        networkProfile === 'weak'
+          ? {
+              maxBufferLength: 45,
+              maxMaxBufferLength: 90,
+              liveSyncDurationCount: 4,
+              startLevel: 0,
+              fragLoadingMaxRetry: 6,
+              manifestLoadingMaxRetry: 5,
+              levelLoadingMaxRetry: 5,
+              lowLatencyMode: false,
+            }
+          : networkProfile === 'hd'
+            ? {
+                maxBufferLength: 24,
+                maxMaxBufferLength: 48,
+                liveSyncDurationCount: 2,
+                fragLoadingMaxRetry: 3,
+                lowLatencyMode: true,
+              }
+            : {
+                maxBufferLength: 30,
+                maxMaxBufferLength: 60,
+                liveSyncDurationCount: 3,
+                fragLoadingMaxRetry: 4,
+                lowLatencyMode: false,
+              };
+
+      const hls = new Hls(config);
+      hlsRef.current = hls;
+
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        setStatusText(`Đang phát · ${currentStream.label}`);
+        video.play().catch(() => undefined);
+      });
+
+      hls.on(Hls.Events.ERROR, (_evt, data) => {
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            if (streamIdx + 1 < match.streams.length) {
+              setStatusText('Mạng yếu hoặc server lỗi, đang tự chuyển link dự phòng…');
+              setStreamIdx((prev) => prev + 1);
+            } else {
+              setPlaybackError('Không thể tải luồng phát trực tiếp từ máy chủ gốc trong môi trường trình duyệt. Trên Android TV (ExoPlayer), link và header riêng sẽ được phát trực tiếp qua OkHttp.');
+              setStatusText('Tạm gián đoạn kết nối');
+            }
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            setPlaybackError('Luồng video này yêu cầu bộ giải mã ExoPlayer trên Android TV.');
+            setStatusText('Không tương thích codec trình duyệt');
+          }
+        }
+      });
+
+      hls.loadSource(proxyUrl);
+      hls.attachMedia(video);
+    } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = proxyUrl;
+      video.play().catch(() => undefined);
+      setStatusText(`Đang phát · ${currentStream.label}`);
+    } else {
+      setPlaybackError('Định dạng luồng FLV được hỗ trợ trực tiếp trên Android (ExoPlayer) trong bộ mã nguồn Kotlin đính kèm.');
+      setStatusText('Định dạng cần ExoPlayer');
+    }
+
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [match.id, streamIdx, networkProfile]);
+
+  const stepMatch = (delta: number) => {
+    if (playlist.length <= 1 || currentMatchPos < 0) return;
+    const nextIdx = (currentMatchPos + delta + playlist.length) % playlist.length;
+    onSwitchMatch(playlist[nextIdx]);
+  };
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement && containerRef.current?.requestFullscreen) {
+      containerRef.current.requestFullscreen().catch(() => undefined);
+    } else if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => undefined);
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      data-state="fullscreen"
+      role="dialog"
+      aria-label={`Trình phát toàn màn hình ${match.title}`}
+      className="fixed inset-0 z-50 bg-black flex flex-col justify-between overflow-hidden select-none"
+      onMouseMove={revealControls}
+      onPointerMove={revealControls}
+      onPointerDown={revealControls}
+      onClick={revealControls}
+    >
+      <video
+        ref={videoRef}
+        playsInline
+        controls={false}
+        className="relative z-0 w-full h-full object-contain bg-black"
+      />
+
+      {/* Fallback status card when external CDN blocks sandbox proxy */}
+      {playbackError && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/80 px-6 pointer-events-none">
+          <div className="pointer-events-auto max-w-lg w-full rounded-2xl bg-[#0f172a] border border-slate-700/80 p-6 text-center shadow-2xl">
+            <div className="flex items-center justify-center gap-4 mb-4">
+              <TeamBadge name={match.teamA} logoUrl={match.logoA} sizeClass="w-14 h-14" />
+              <span className="text-slate-400 font-bold text-sm">VS</span>
+              <TeamBadge name={match.teamB || match.source} logoUrl={match.logoB} sizeClass="w-14 h-14" />
+            </div>
+            <h2 className="text-lg font-bold text-white">{match.title}</h2>
+            <p className="mt-1 text-xs text-sky-300">
+              {match.source} · {match.displayTime}
+            </p>
+            <p className="mt-3 text-sm text-slate-300 leading-relaxed">{playbackError}</p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              {match.streams.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setStreamIdx((i) => (i + 1) % match.streams.length)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-2 text-sm font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Thử server khác
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => stepMatch(1)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-4 py-2 text-sm font-semibold text-slate-100 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Trận tiếp theo
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Top overlay bar */}
+      <div
+        className={`absolute top-0 inset-x-0 z-20 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-5 py-4 flex items-center justify-between gap-4 transition-opacity duration-200 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => closeOnce(false)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-2 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Thoát
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-base sm:text-lg font-bold text-white truncate">
+              {match.title}
+              {match.isLive && match.scoreA !== undefined && match.scoreB !== undefined && (
+                <span className="ml-2.5 text-sky-300 tabular-nums">
+                  {match.scoreA} - {match.scoreB}
+                </span>
+              )}
+            </h1>
+            <p className="text-xs text-slate-300 truncate">
+              {match.source} · {match.displayTime} · {statusText}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowStreamInfo((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-medium text-white transition-colors whitespace-nowrap cursor-pointer"
+            aria-label="Thông tin luồng stream và header"
+          >
+            <Info className="w-4 h-4" />
+            <span className="hidden sm:inline">Header</span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="inline-flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 p-2 text-white transition-colors cursor-pointer"
+            aria-label={isNativeFullscreen ? 'Thu nhỏ màn hình' : 'Phóng to toàn màn hình'}
+          >
+            {isNativeFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Optional stream URL & custom header inspector */}
+      {showStreamInfo && currentStream && (
+        <div className="absolute top-18 right-5 max-w-md w-[calc(100%-2.5rem)] rounded-xl bg-[#0b1220]/95 border border-slate-700 p-4 text-xs text-slate-200 shadow-2xl">
+          <div className="font-semibold text-white mb-2">Luồng đang chọn ({currentStream.format.toUpperCase()})</div>
+          <p className="font-mono text-[11px] break-all text-sky-300 mb-2">{currentStream.url}</p>
+          <div className="space-y-1">
+            {Object.keys(currentStream.headers).length === 0 ? (
+              <p className="text-slate-400">Không yêu cầu header bổ sung.</p>
+            ) : (
+              Object.entries(currentStream.headers).map(([k, v]) => (
+                <p key={k} className="font-mono text-[11px] break-all text-slate-300">
+                  <span className="text-slate-400">{k}:</span> {v}
+                </p>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom quick channel & weak-Wi-Fi switcher */}
+      <div
+        className={`absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-5 py-4 flex flex-wrap items-center justify-between gap-3 transition-opacity duration-200 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => stepMatch(-1)}
+            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            Kênh trước
+          </button>
+          <button
+            type="button"
+            onClick={() => stepMatch(1)}
+            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
+          >
+            Kênh tiếp
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {match.streams.map((s, idx) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setStreamIdx(idx)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                idx === streamIdx
+                  ? 'bg-sky-500 text-white'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+
+          <div className="flex items-center gap-1 bg-black/50 rounded-lg p-1 ml-1">
+            <Wifi className="w-3.5 h-3.5 text-sky-300 ml-1.5" aria-hidden="true" />
+            {(['weak', 'auto', 'hd'] as NetworkProfile[]).map((prof) => (
+              <button
+                key={prof}
+                type="button"
+                onClick={() => onNetworkProfileChange(prof)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  networkProfile === prof
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {PROFILE_LABELS[prof]}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-tv-canvas: #08101c;
+  --color-tv-burgundy: #3b0d14;
+  --color-tv-navy: #0e1c30;
+  --color-tv-card: #eaedf0;
+  --color-tv-card-hover: #ffffff;
+  --color-tv-live: #e53945;
+  --color-tv-focus: #5bb0ff;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #08101c;
+    color: #f8fafc;
+    font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+  }
+}
+
+/* Signature ambient TV backdrop matching attached 9.jpg reference */
+.ht-tv-backdrop {
+  background:
+    radial-gradient(62% 48% at 6% 4%, rgba(112, 22, 34, 0.72) 0%, rgba(72, 16, 26, 0.34) 44%, rgba(10, 18, 32, 0) 78%),
+    radial-gradient(55% 42% at 62% 10%, rgba(34, 52, 82, 0.5) 0%, rgba(10, 18, 32, 0) 72%),
+    linear-gradient(180deg, #1b1724 0%, #101b2e 42%, #070d18 100%);
+}
+
+/* Subtle scrollbar hiding for horizontal TV carousels */
+.tv-scroll-row {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scroll-behavior: smooth;
+}
+.tv-scroll-row::-webkit-scrollbar {
+  display: none;
+}
+
+/* D-pad & keyboard focus ring optimized for 10-foot Android TV legibility */
+.tv-focusable:focus-visible,
+.tv-focusable[data-focused="true"] {
+  outline: none;
+  box-shadow: 0 0 0 3px #67b7ff, 0 10px 26px rgba(10, 132, 255, 0.32);
+  transform: scale(1.035);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-scroll-row {
+    scroll-behavior: auto;
+  }
+  .tv-focusable:focus-visible,
+  .tv-focusable[data-focused="true"] {
+    transform: none;
+  }
+}
