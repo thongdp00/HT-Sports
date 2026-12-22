@@ -4,6 +4,9 @@ const BLOCKED_SOURCE_PATTERNS = [
   'vua san co',
   'vuasanco',
   'vua-san-co',
+  'ga vang 24h',
+  'gavang24h',
+  'ga-vang-24h',
 ];
 
 const META_GROUP_PREFIXES = ['info', 'updated ', 'cap nhat', 'thong bao'];

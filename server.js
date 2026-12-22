@@ -11,7 +11,10 @@ import { createServer as createViteServer } from "vite";
 var BLOCKED_SOURCE_PATTERNS = [
   "vua san co",
   "vuasanco",
-  "vua-san-co"
+  "vua-san-co",
+  "ga vang 24h",
+  "gavang24h",
+  "ga-vang-24h"
 ];
 var META_GROUP_PREFIXES = ["info", "updated ", "cap nhat", "thong bao"];
 function stripDiacritics(input) {
@@ -994,7 +997,11 @@ async function startServer() {
       });
       clearTimeout(timer);
       if (!upstream.ok) {
-        res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
+        const blockReason = upstream.headers.get("x-block-reason") || void 0;
+        res.status(upstream.status).json({
+          error: `Upstream HTTP ${upstream.status}`,
+          ...blockReason ? { reason: blockReason } : {}
+        });
         return;
       }
       const contentType = upstream.headers.get("content-type") || "";

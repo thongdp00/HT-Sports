@@ -12,7 +12,6 @@ import { SourceRow } from './components/SourceRow';
 import { FullscreenPlayer } from './components/FullscreenPlayer';
 
 const CATEGORIES: { id: SportId; label: string }[] = [
-  { id: 'all', label: 'Tất cả' },
   { id: 'football', label: 'Bóng đá' },
   { id: 'tennis', label: 'Tennis' },
   { id: 'basketball', label: 'Bóng rổ' },
@@ -37,7 +36,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [selectedSport, setSelectedSport] = useState<SportId>('all');
+  const [selectedSport, setSelectedSport] = useState<SportId>('football');
   const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
   const lastMatchIdRef = useRef<string | null>(null);
 
@@ -282,14 +281,14 @@ export default function App() {
           <div className="my-16 rounded-2xl bg-white/5 border border-white/10 p-10 text-center">
             <p className="text-base font-semibold text-white">Không có trận phù hợp bộ lọc</p>
             <p className="text-sm text-slate-300 mt-1.5">
-              Hãy chọn môn thể thao khác hoặc chuyển về trạng thái Tất cả.
+              Hãy chọn môn thể thao khác để xem các trận đang phát.
             </p>
             <button
               type="button"
-              onClick={() => setSelectedSport('all')}
+              onClick={() => setSelectedSport('football')}
               className="mt-4 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-2 text-sm font-semibold text-white transition-colors cursor-pointer"
             >
-              Hiển thị tất cả trận
+              Xem Bóng đá
             </button>
           </div>
         )}

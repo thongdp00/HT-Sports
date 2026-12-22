@@ -25,10 +25,13 @@ https://live05.wecile.app/live/lakers.m3u8
 https://live05.wecile.app/live/tennis.m3u8
 `;
 
-test('strictly removes Vua Sân Cỏ TV entries regardless of accents or casing', () => {
+test('strictly removes Vua Sân Cỏ TV and Gà Vàng 24h TV entries regardless of accents or casing', () => {
   assert.equal(isBlockedSource('Vua Sân Cỏ TV'), true);
   assert.equal(isBlockedSource('vua san co tv'), true);
   assert.equal(isBlockedSource('Cola TV', 'Match from VuaSanCo'), true);
+  assert.equal(isBlockedSource('Gà Vàng 24h TV'), true);
+  assert.equal(isBlockedSource('ga vang 24h tv'), true);
+  assert.equal(isBlockedSource('Gà Vàng 33 TV'), false);
   assert.equal(isBlockedSource('Cola TV', 'Konyaspor vs Eyupspor'), false);
 
   const result = parseEasportM3u(SAMPLE_M3U);

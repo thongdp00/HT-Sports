@@ -363,18 +363,15 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Safe HLS stream proxy forwarding custom Referer & User-Agent headers
-  app.get('/api/stream-proxy', async (req, res) => {
+  const buildForwardStreamRequest = (req: express.Request) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
     const ref = typeof req.query.ref === 'string' ? req.query.ref.slice(0, 512) : '';
     const ua = typeof req.query.ua === 'string' ? req.query.ua.slice(0, 512) : '';
 
     if (!rawUrl || !isHostAllowedOrPublic(rawUrl, allowedStreamHosts)) {
-      res.status(400).json({ error: 'Stream host is not permitted' });
-      return;
+      return null;
     }
 
-    // Validate Referer if provided
     let safeRef = '';
     if (ref) {
       try {
@@ -400,6 +397,64 @@ async function startServer(): Promise<void> {
       }
     }
 
+    return { rawUrl, safeRef, ua, forwardHeaders };
+  };
+
+  // Lightweight upstream reachability/geo-block preflight so the browser player
+  // never initializes mpegts.js / hls.js on a 403/geo-blocked stream URL.
+  app.get('/api/stream-check', async (req, res) => {
+    const reqInfo = buildForwardStreamRequest(req);
+    if (!reqInfo) {
+      res.json({ ok: false, status: 400, reason: 'disallowed_host' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let clientClosed = false;
+    res.on('close', () => {
+      clientClosed = true;
+      clearTimeout(timer);
+      controller.abort();
+    });
+
+    try {
+      const upstream = await fetch(reqInfo.rawUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: reqInfo.forwardHeaders,
+      });
+      clearTimeout(timer);
+      const blockReason = upstream.headers.get('x-block-reason') || undefined;
+      upstream.body?.cancel().catch(() => undefined);
+      controller.abort();
+      if (!clientClosed && !res.headersSent) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          ok: upstream.ok,
+          status: upstream.status,
+          ...(blockReason ? { reason: blockReason } : {}),
+        });
+      }
+    } catch {
+      clearTimeout(timer);
+      if (!clientClosed && !res.headersSent) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: false, status: 0, reason: 'unreachable' });
+      }
+    }
+  });
+
+  // Safe HLS stream proxy forwarding custom Referer & User-Agent headers
+  app.get('/api/stream-proxy', async (req, res) => {
+    const reqInfo = buildForwardStreamRequest(req);
+    if (!reqInfo) {
+      res.status(400).json({ error: 'Stream host is not permitted' });
+      return;
+    }
+    const { rawUrl, safeRef, ua, forwardHeaders } = reqInfo;
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     let clientClosed = false;
@@ -419,7 +474,11 @@ async function startServer(): Promise<void> {
       clearTimeout(timer);
 
       if (!upstream.ok) {
-        res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
+        const blockReason = upstream.headers.get('x-block-reason') || undefined;
+        res.status(upstream.status).json({
+          error: `Upstream HTTP ${upstream.status}`,
+          ...(blockReason ? { reason: blockReason } : {}),
+        });
         return;
       }
 

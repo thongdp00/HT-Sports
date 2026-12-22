@@ -101,6 +101,9 @@ object PlayerEngine {
             .setLoadControl(loadControl)
             .build()
             .apply {
+                repeatMode = Player.REPEAT_MODE_OFF
+                setWakeMode(C.WAKE_MODE_NETWORK)
+                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 playWhenReady = true
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
@@ -116,6 +119,14 @@ object PlayerEngine {
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        // Phục hồi tại chỗ khi rơi ra ngoài cửa sổ phát trực tiếp (không stop/clear gây lặp GOP cũ)
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                            seekToDefaultPosition()
+                            prepare()
+                            playWhenReady = true
+                            notifyStatus("Đang đồng bộ lại trực tiếp…")
+                            return
+                        }
                         scheduleRetryOrFallback()
                     }
                 })
@@ -132,30 +143,31 @@ object PlayerEngine {
             NetworkProfile.WEAK -> DefaultLoadControl.Builder()
                 .setAllocator(allocator)
                 .setBufferDurationsMs(
-                    8_000,  // minBufferMs
-                    24_000, // maxBufferMs
-                    1_200,  // bufferForPlaybackMs
+                    10_000, // minBufferMs
+                    30_000, // maxBufferMs
+                    1_500,  // bufferForPlaybackMs
                     3_000   // bufferForPlaybackAfterRebufferMs
                 )
-                .setBackBuffer(0, false)
-                .setTargetBufferBytes(10 * 1024 * 1024) // Giới hạn 10MB RAM
-                .setPrioritizeTimeOverSizeThresholds(false)
+                // Giữ 3 giây back-buffer tránh lỗi decoder tua lặp trên TV Box/Mobile yếu
+                .setBackBuffer(3_000, false)
+                .setTargetBufferBytes(16 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
 
             NetworkProfile.AUTO -> DefaultLoadControl.Builder()
                 .setAllocator(allocator)
-                .setBufferDurationsMs(8_000, 22_000, 800, 2_200)
-                .setBackBuffer(0, false)
-                .setTargetBufferBytes(14 * 1024 * 1024) // Giới hạn 14MB RAM
-                .setPrioritizeTimeOverSizeThresholds(false)
+                .setBufferDurationsMs(8_000, 26_000, 1_200, 2_500)
+                .setBackBuffer(3_000, false)
+                .setTargetBufferBytes(20 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
 
             NetworkProfile.HD -> DefaultLoadControl.Builder()
                 .setAllocator(allocator)
-                .setBufferDurationsMs(10_000, 28_000, 1_200, 2_800)
-                .setBackBuffer(0, false)
-                .setTargetBufferBytes(20 * 1024 * 1024) // Giới hạn 20MB RAM
-                .setPrioritizeTimeOverSizeThresholds(false)
+                .setBufferDurationsMs(10_000, 30_000, 1_500, 2_800)
+                .setBackBuffer(3_000, false)
+                .setTargetBufferBytes(28 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
         }
     }
@@ -190,16 +202,16 @@ object PlayerEngine {
         val mediaSource = when {
             isHls -> {
                 val targetOffset = when (currentProfile) {
-                    NetworkProfile.WEAK -> 3_500L
-                    NetworkProfile.AUTO -> 2_800L
-                    NetworkProfile.HD -> 2_200L
+                    NetworkProfile.WEAK -> 6_000L
+                    NetworkProfile.AUTO -> 5_000L
+                    NetworkProfile.HD -> 4_000L
                 }
                 val liveConfig = MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(targetOffset)
-                    .setMinOffsetMs(1_500L)
-                    .setMaxOffsetMs(12_000L)
-                    .setMinPlaybackSpeed(0.96f)
-                    .setMaxPlaybackSpeed(1.04f)
+                    .setMinOffsetMs(2_500L)
+                    .setMaxOffsetMs(15_000L)
+                    .setMinPlaybackSpeed(0.98f)
+                    .setMaxPlaybackSpeed(1.03f)
                     .build()
                 val mediaItem = MediaItem.Builder()
                     .setUri(stream.url)
@@ -208,22 +220,25 @@ object PlayerEngine {
                     .build()
                 HlsMediaSource.Factory(dataSourceFactory)
                     .setAllowChunklessPreparation(true)
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(3))
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
                     .createMediaSource(mediaItem)
             }
             isFlv -> {
-                // Ép MIME VIDEO_FLV + FlvExtractor để phát ổn định ngay cả khi CDN thiếu Content-Type
+                // Ép MIME VIDEO_FLV + tắt constant-bitrate seeking để luồng FLV trực tiếp không bao giờ tua lặp
                 val mediaItem = MediaItem.Builder()
                     .setUri(stream.url)
                     .setMimeType(MimeTypes.VIDEO_FLV)
                     .build()
-                ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(3))
+                val extractorsFactory = DefaultExtractorsFactory()
+                    .setConstantBitrateSeekingEnabled(false)
+                ProgressiveMediaSource.Factory(dataSourceFactory, extractorsFactory)
+                    .setContinueLoadingCheckIntervalBytes(64 * 1024)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
                     .createMediaSource(mediaItem)
             }
             else -> {
                 DefaultMediaSourceFactory(dataSourceFactory)
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(3))
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
                     .createMediaSource(MediaItem.fromUri(stream.url))
             }
         }
@@ -238,10 +253,10 @@ object PlayerEngine {
     }
 
     private fun scheduleRetryOrFallback() {
-        if (retryAttempt < 2) {
+        if (retryAttempt < 1) {
             retryAttempt++
-            val delayMs = min(1500L * retryAttempt, 4000L)
-            notifyStatus("Mạng yếu, đang kết nối lại ($retryAttempt/2)…")
+            val delayMs = min(1500L * retryAttempt, 3000L)
+            notifyStatus("Đang kết nối lại luồng ($retryAttempt/1)…")
             mainHandler.postDelayed({
                 switchStream(currentStreams, currentStreamIndex)
             }, delayMs)
@@ -268,6 +283,7 @@ object PlayerEngine {
     }
 
     fun pause() {
+        mainHandler.removeCallbacksAndMessages(null)
         exoPlayer?.playWhenReady = false
     }
 

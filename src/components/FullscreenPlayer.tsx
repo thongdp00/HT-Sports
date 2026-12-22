@@ -4,11 +4,9 @@ import mpegts from 'mpegts.js';
 import {
   ArrowLeft,
   ChevronRight,
-  Info,
   Maximize2,
   Minimize2,
   RefreshCw,
-  Wifi,
 } from 'lucide-react';
 import type { MatchItem, NetworkProfile } from '../shared/types';
 import { TeamBadge } from './TeamBadge';
@@ -22,17 +20,10 @@ interface FullscreenPlayerProps {
   onClose: () => void;
 }
 
-const PROFILE_LABELS: Record<NetworkProfile, string> = {
-  weak: 'Wi-Fi yếu',
-  auto: 'Tự động',
-  hd: 'Ưu tiên HD',
-};
-
 export function FullscreenPlayer({
   match,
   playlist,
   networkProfile,
-  onNetworkProfileChange,
   onSwitchMatch,
   onClose,
 }: FullscreenPlayerProps) {
@@ -42,18 +33,19 @@ export function FullscreenPlayer({
   const mpegtsRef = useRef<mpegts.Player | null>(null);
   const hideTimerRef = useRef<number | null>(null);
 
+  const manualSelectRef = useRef(false);
   const [streamIdx, setStreamIdx] = useState(0);
   const [statusText, setStatusText] = useState('Đang kết nối luồng phát…');
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
-  const [showStreamInfo, setShowStreamInfo] = useState(false);
 
   const currentStream = match.streams[streamIdx] ?? match.streams[0];
   const currentMatchPos = playlist.findIndex((m) => m.id === match.id);
 
   // Reset server index when switching match
   useEffect(() => {
+    manualSelectRef.current = false;
     setStreamIdx(0);
     setPlaybackError(null);
     setStatusText(`Đang chuyển kênh: ${match.title}`);
@@ -186,274 +178,328 @@ export function FullscreenPlayer({
     if (currentStream.headers['Referer']) params.set('ref', currentStream.headers['Referer']);
     if (currentStream.headers['User-Agent']) params.set('ua', currentStream.headers['User-Agent']);
     const proxyUrl = `/api/stream-proxy?${params.toString()}`;
+    const checkUrl = `/api/stream-check?${params.toString()}`;
 
     const lowerUrl = currentStream.url.toLowerCase();
     const isHls = currentStream.format === 'hls' || lowerUrl.includes('.m3u8');
     const isFlv = currentStream.format === 'flv' || /\.flv(\?|$)/i.test(lowerUrl);
 
-    if (isHls && Hls.isSupported()) {
-      let cancelled = false;
-      let lastTime = -1;
-      let stuckTicks = 0;
-      let reloadedOnce = false;
-      setStatusText(`Đang kết nối HLS · ${currentStream.label}`);
+    let effectDisposed = false;
+    let engineCleanup: (() => void) | null = null;
+    const checkController = new AbortController();
 
-      const config =
-        networkProfile === 'weak'
-          ? {
-              maxBufferLength: 16,
-              maxMaxBufferLength: 32,
-              backBufferLength: 4,
-              liveSyncDuration: 4,
-              liveMaxLatencyDuration: 12,
-              maxLiveSyncPlaybackRate: 1.05,
-              maxBufferHole: 1.0,
-              nudgeOffset: 0.3,
-              nudgeMaxRetry: 10,
-              fragLoadingTimeOut: 12000,
-              manifestLoadingTimeOut: 8000,
-              levelLoadingTimeOut: 8000,
-              fragLoadingMaxRetry: 4,
-              manifestLoadingMaxRetry: 4,
-              levelLoadingMaxRetry: 4,
-              lowLatencyMode: false,
-            }
-          : networkProfile === 'hd'
+    const startPlayback = () => {
+      if (effectDisposed) return;
+
+      if (isHls && Hls.isSupported()) {
+        let cancelled = false;
+        let lastTime = -1;
+        let stuckTicks = 0;
+        let reloadedOnce = false;
+        setStatusText(`Đang kết nối HLS · ${currentStream.label}`);
+
+        const config =
+          networkProfile === 'weak'
             ? {
-                maxBufferLength: 12,
-                maxMaxBufferLength: 24,
+                maxBufferLength: 16,
+                maxMaxBufferLength: 32,
                 backBufferLength: 4,
-                liveSyncDuration: 3,
-                liveMaxLatencyDuration: 9,
+                liveSyncDuration: 4,
+                liveMaxLatencyDuration: 12,
                 maxLiveSyncPlaybackRate: 1.05,
-                maxBufferHole: 0.8,
-                nudgeOffset: 0.25,
-                nudgeMaxRetry: 8,
-                fragLoadingTimeOut: 10000,
-                manifestLoadingTimeOut: 8000,
-                fragLoadingMaxRetry: 3,
-                lowLatencyMode: false,
-              }
-            : {
-                maxBufferLength: 14,
-                maxMaxBufferLength: 28,
-                backBufferLength: 4,
-                liveSyncDuration: 3.5,
-                liveMaxLatencyDuration: 11,
-                maxLiveSyncPlaybackRate: 1.05,
-                maxBufferHole: 0.9,
+                maxBufferHole: 1.0,
                 nudgeOffset: 0.3,
-                nudgeMaxRetry: 8,
+                nudgeMaxRetry: 10,
                 fragLoadingTimeOut: 12000,
                 manifestLoadingTimeOut: 8000,
+                levelLoadingTimeOut: 8000,
                 fragLoadingMaxRetry: 4,
+                manifestLoadingMaxRetry: 4,
+                levelLoadingMaxRetry: 4,
                 lowLatencyMode: false,
-              };
+              }
+            : networkProfile === 'hd'
+              ? {
+                  maxBufferLength: 12,
+                  maxMaxBufferLength: 24,
+                  backBufferLength: 4,
+                  liveSyncDuration: 3,
+                  liveMaxLatencyDuration: 9,
+                  maxLiveSyncPlaybackRate: 1.05,
+                  maxBufferHole: 0.8,
+                  nudgeOffset: 0.25,
+                  nudgeMaxRetry: 8,
+                  fragLoadingTimeOut: 10000,
+                  manifestLoadingTimeOut: 8000,
+                  fragLoadingMaxRetry: 3,
+                  lowLatencyMode: false,
+                }
+              : {
+                  maxBufferLength: 14,
+                  maxMaxBufferLength: 28,
+                  backBufferLength: 4,
+                  liveSyncDuration: 3.5,
+                  liveMaxLatencyDuration: 11,
+                  maxLiveSyncPlaybackRate: 1.05,
+                  maxBufferHole: 0.9,
+                  nudgeOffset: 0.3,
+                  nudgeMaxRetry: 8,
+                  fragLoadingTimeOut: 12000,
+                  manifestLoadingTimeOut: 8000,
+                  fragLoadingMaxRetry: 4,
+                  lowLatencyMode: false,
+                };
 
-      const hls = new Hls(config);
-      hlsRef.current = hls;
+        const hls = new Hls(config);
+        hlsRef.current = hls;
 
-      const onPlaying = () => {
-        if (cancelled) return;
-        setPlaybackError(null);
-        setStatusText(`Đang phát · ${currentStream.label}`);
-      };
-      video.addEventListener('playing', onPlaying);
+        const onPlaying = () => {
+          if (cancelled) return;
+          setPlaybackError(null);
+          setStatusText(`Đang phát · ${currentStream.label}`);
+        };
+        video.addEventListener('playing', onPlaying);
 
-      // Forward-only stall recovery: NEVER seek backwards to liveSyncPosition (that caused freeze->rewind loops)
-      const watchdog = window.setInterval(() => {
-        if (cancelled || video.paused || video.ended) return;
-        const ct = video.currentTime;
-        if (lastTime >= 0 && Math.abs(ct - lastTime) < 0.08) {
-          stuckTicks += 1;
-          if (stuckTicks === 2) {
-            if (video.buffered.length > 0) {
-              const bufEnd = video.buffered.end(video.buffered.length - 1);
-              if (bufEnd - ct > 0.8) {
-                const forwardTarget = Math.min(bufEnd - 0.25, ct + 1.0);
-                if (forwardTarget > ct + 0.1) {
-                  video.currentTime = forwardTarget;
-                  video.play().catch(() => undefined);
-                  setStatusText(`Đang vượt đoạn khựng · ${currentStream.label}`);
-                  return;
+        // Forward-only stall recovery: NEVER seek backwards to liveSyncPosition (that caused freeze->rewind loops)
+        const watchdog = window.setInterval(() => {
+          if (cancelled || video.paused || video.ended) return;
+          const ct = video.currentTime;
+          if (lastTime >= 0 && Math.abs(ct - lastTime) < 0.08) {
+            stuckTicks += 1;
+            if (stuckTicks === 2) {
+              if (video.buffered.length > 0) {
+                const bufEnd = video.buffered.end(video.buffered.length - 1);
+                if (bufEnd - ct > 0.8) {
+                  const forwardTarget = Math.min(bufEnd - 0.25, ct + 1.0);
+                  if (forwardTarget > ct + 0.1) {
+                    video.currentTime = forwardTarget;
+                    video.play().catch(() => undefined);
+                    setStatusText(`Đang vượt đoạn khựng · ${currentStream.label}`);
+                    return;
+                  }
                 }
               }
-            }
-            if (!reloadedOnce) {
-              reloadedOnce = true;
-              hls.startLoad();
-              video.play().catch(() => undefined);
-              setStatusText(`Đang tải tiếp luồng · ${currentStream.label}`);
-            }
-          } else if (stuckTicks >= 4) {
-            if (streamIdx + 1 < match.streams.length) {
-              cancelled = true;
-              setStatusText('Luồng HLS bị đứng hình, đang tự chuyển server mượt hơn…');
-              setStreamIdx((prev) => prev + 1);
-            } else {
-              hls.startLoad();
-              stuckTicks = 0;
-            }
-          }
-        } else {
-          lastTime = ct;
-          stuckTicks = 0;
-          reloadedOnce = false;
-        }
-      }, 2000);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (cancelled) return;
-        setStatusText(`Đang phát · ${currentStream.label}`);
-        video.play().catch(() => undefined);
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (cancelled) return;
-        if (!data.fatal) {
-          if (
-            data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
-            data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
-          ) {
-            if (video.buffered.length > 0) {
-              const bufEnd = video.buffered.end(video.buffered.length - 1);
-              const nextTime = Math.min(bufEnd - 0.25, video.currentTime + 0.5);
-              if (nextTime > video.currentTime + 0.08) {
-                video.currentTime = nextTime;
+              if (!reloadedOnce) {
+                reloadedOnce = true;
+                hls.startLoad();
+                video.play().catch(() => undefined);
+                setStatusText(`Đang tải tiếp luồng · ${currentStream.label}`);
+              }
+            } else if (stuckTicks >= 4) {
+              if (streamIdx + 1 < match.streams.length) {
+                cancelled = true;
+                manualSelectRef.current = false;
+                setStatusText('Luồng HLS bị đứng hình, đang tự chuyển server mượt hơn…');
+                setStreamIdx((prev) => prev + 1);
+              } else {
+                hls.startLoad();
+                stuckTicks = 0;
               }
             }
-          } else if (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
-            hls.startLoad();
-          }
-          return;
-        }
-
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          if (streamIdx + 1 < match.streams.length) {
-            cancelled = true;
-            setStatusText('Mạng yếu hoặc server lỗi, đang tự chuyển link dự phòng…');
-            setStreamIdx((prev) => prev + 1);
           } else {
-            setPlaybackError('Không thể tải luồng phát trực tiếp từ máy chủ gốc. Vui lòng thử server hoặc trận khác.');
-            setStatusText('Tạm gián đoạn kết nối');
+            lastTime = ct;
+            stuckTicks = 0;
+            reloadedOnce = false;
           }
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-        } else {
-          if (streamIdx + 1 < match.streams.length) {
-            cancelled = true;
-            setStatusText('Codec không tương thích, đang chuyển server dự phòng…');
-            setStreamIdx((prev) => prev + 1);
+        }, 2000);
+
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (cancelled) return;
+          setStatusText(`Đang phát · ${currentStream.label}`);
+          video.play().catch(() => undefined);
+        });
+
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (cancelled) return;
+          if (!data.fatal) {
+            if (
+              data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
+              data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
+            ) {
+              if (video.buffered.length > 0) {
+                const bufEnd = video.buffered.end(video.buffered.length - 1);
+                const nextTime = Math.min(bufEnd - 0.25, video.currentTime + 0.5);
+                if (nextTime > video.currentTime + 0.08) {
+                  video.currentTime = nextTime;
+                }
+              }
+            } else if (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
+              hls.startLoad();
+            }
+            return;
+          }
+
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            if (streamIdx + 1 < match.streams.length) {
+              cancelled = true;
+              manualSelectRef.current = false;
+              setStatusText('Mạng yếu hoặc server lỗi, đang tự chuyển link dự phòng…');
+              setStreamIdx((prev) => prev + 1);
+            } else {
+              setPlaybackError('Không thể tải luồng phát trực tiếp từ máy chủ gốc. Vui lòng thử server hoặc trận khác.');
+              setStatusText('Tạm gián đoạn kết nối');
+            }
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
           } else {
-            setPlaybackError('Codec của luồng này không tương thích với trình duyệt. Vui lòng chọn server dự phòng.');
-            setStatusText('Không tương thích codec');
-          }
-        }
-      });
-
-      hls.loadSource(proxyUrl);
-      hls.attachMedia(video);
-
-      return () => {
-        cancelled = true;
-        window.clearInterval(watchdog);
-        video.removeEventListener('playing', onPlaying);
-        destroyEngines();
-      };
-    } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = proxyUrl;
-      video.play().catch(() => undefined);
-      setStatusText(`Đang phát · ${currentStream.label}`);
-    } else if (isFlv && mpegts.isSupported()) {
-      let cancelled = false;
-      let lastTime = -1;
-      let stuckTicks = 0;
-
-      const flvPlayer = mpegts.createPlayer(
-        {
-          type: 'flv',
-          url: proxyUrl,
-          isLive: true,
-          cors: true,
-        },
-        {
-          enableWorker: false,
-          enableStashBuffer: networkProfile === 'weak',
-          stashInitialSize: networkProfile === 'weak' ? 384 : 192,
-          liveBufferLatencyChasing: false,
-          lazyLoad: false,
-          autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: 15,
-          autoCleanupMinBackwardDuration: 8,
-        }
-      );
-      mpegtsRef.current = flvPlayer;
-
-      const onPlaying = () => {
-        if (cancelled) return;
-        setPlaybackError(null);
-        setStatusText(`Đang phát FLV · ${currentStream.label}`);
-      };
-      video.addEventListener('playing', onPlaying);
-
-      const watchdog = window.setInterval(() => {
-        if (cancelled || video.paused || video.ended) return;
-        const ct = video.currentTime;
-        if (lastTime >= 0 && Math.abs(ct - lastTime) < 0.08) {
-          stuckTicks += 1;
-          if (stuckTicks === 2 && video.buffered.length > 0) {
-            const bufEnd = video.buffered.end(video.buffered.length - 1);
-            if (bufEnd - ct > 1.0) {
-              video.currentTime = Math.min(bufEnd - 0.3, ct + 1.0);
-              video.play().catch(() => undefined);
-              return;
+            if (streamIdx + 1 < match.streams.length) {
+              cancelled = true;
+              manualSelectRef.current = false;
+              setStatusText('Codec không tương thích, đang chuyển server dự phòng…');
+              setStreamIdx((prev) => prev + 1);
+            } else {
+              setPlaybackError('Codec của luồng này không tương thích với trình duyệt. Vui lòng chọn server dự phòng.');
+              setStatusText('Không tương thích codec');
             }
           }
-          if (stuckTicks >= 5 && streamIdx + 1 < match.streams.length) {
-            cancelled = true;
-            setStatusText('Luồng FLV tạm đứng hình, đang chuyển server dự phòng…');
-            setStreamIdx((prev) => prev + 1);
-          }
-        } else {
-          lastTime = ct;
-          stuckTicks = 0;
-        }
-      }, 2000);
+        });
 
-      flvPlayer.on(mpegts.Events.ERROR, (errorType) => {
-        if (cancelled) return;
-        cancelled = true;
-        if (streamIdx + 1 < match.streams.length) {
-          setStatusText('Luồng FLV tạm gián đoạn, đang chuyển server dự phòng…');
-          setStreamIdx((prev) => prev + 1);
-        } else {
+        hls.loadSource(proxyUrl);
+        hls.attachMedia(video);
+
+        engineCleanup = () => {
+          cancelled = true;
+          window.clearInterval(watchdog);
+          video.removeEventListener('playing', onPlaying);
+          destroyEngines();
+        };
+      } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = proxyUrl;
+        video.play().catch(() => undefined);
+        setStatusText(`Đang phát · ${currentStream.label}`);
+      } else if (isFlv && mpegts.isSupported()) {
+        let cancelled = false;
+        let lastTime = -1;
+        let stuckTicks = 0;
+
+        const flvPlayer = mpegts.createPlayer(
+          {
+            type: 'flv',
+            url: proxyUrl,
+            isLive: true,
+            cors: true,
+          },
+          {
+            enableWorker: false,
+            enableStashBuffer: networkProfile === 'weak',
+            stashInitialSize: networkProfile === 'weak' ? 384 : 192,
+            liveBufferLatencyChasing: false,
+            lazyLoad: false,
+            autoCleanupSourceBuffer: true,
+            autoCleanupMaxBackwardDuration: 15,
+            autoCleanupMinBackwardDuration: 8,
+          }
+        );
+        mpegtsRef.current = flvPlayer;
+
+        const onPlaying = () => {
+          if (cancelled) return;
+          setPlaybackError(null);
+          setStatusText(`Đang phát FLV · ${currentStream.label}`);
+        };
+        video.addEventListener('playing', onPlaying);
+
+        const watchdog = window.setInterval(() => {
+          if (cancelled || video.paused || video.ended) return;
+          const ct = video.currentTime;
+          if (lastTime >= 0 && Math.abs(ct - lastTime) < 0.08) {
+            stuckTicks += 1;
+            if (stuckTicks === 2 && video.buffered.length > 0) {
+              const bufEnd = video.buffered.end(video.buffered.length - 1);
+              if (bufEnd - ct > 1.0) {
+                video.currentTime = Math.min(bufEnd - 0.3, ct + 1.0);
+                video.play().catch(() => undefined);
+                return;
+              }
+            }
+            if (stuckTicks >= 5 && streamIdx + 1 < match.streams.length) {
+              cancelled = true;
+              manualSelectRef.current = false;
+              setStatusText('Luồng FLV tạm đứng hình, đang chuyển server dự phòng…');
+              setStreamIdx((prev) => prev + 1);
+            }
+          } else {
+            lastTime = ct;
+            stuckTicks = 0;
+          }
+        }, 2000);
+
+        flvPlayer.on(mpegts.Events.ERROR, (errorType) => {
+          if (cancelled) return;
+          cancelled = true;
+          if (streamIdx + 1 < match.streams.length) {
+            manualSelectRef.current = false;
+            setStatusText('Luồng FLV tạm gián đoạn, đang chuyển server dự phòng…');
+            setStreamIdx((prev) => prev + 1);
+          } else {
+            setPlaybackError(
+              errorType === mpegts.ErrorTypes.NETWORK_ERROR
+                ? 'Máy chủ FLV đang không phản hồi hoặc từ chối kết nối. Vui lòng thử server hoặc trận khác.'
+                : 'Không thể giải mã luồng FLV trên trình duyệt hiện tại. Vui lòng chọn server HLS hoặc thử lại.'
+            );
+            setStatusText('Lỗi luồng FLV');
+          }
+        });
+
+        flvPlayer.attachMediaElement(video);
+        flvPlayer.load();
+        Promise.resolve(flvPlayer.play()).catch(() => undefined);
+        setStatusText(`Đang kết nối FLV · ${currentStream.label}`);
+
+        engineCleanup = () => {
+          cancelled = true;
+          window.clearInterval(watchdog);
+          video.removeEventListener('playing', onPlaying);
+          destroyEngines();
+        };
+      } else {
+        setPlaybackError('Trình duyệt hiện tại không hỗ trợ phát trực tiếp định dạng luồng này. Vui lòng chọn server HLS.');
+        setStatusText('Không hỗ trợ định dạng');
+      }
+    };
+
+    const isManual = manualSelectRef.current;
+    setStatusText(`Đang kiểm tra luồng · ${currentStream.label}`);
+
+    fetch(checkUrl, { signal: checkController.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info: { ok?: boolean; status?: number; reason?: string } | null) => {
+        if (effectDisposed) return;
+        if (info && info.ok === false && typeof info.status === 'number' && info.status >= 400) {
+          const isGeo = info.reason === 'geo';
+          if (!isManual && streamIdx + 1 < match.streams.length) {
+            setStatusText(
+              isGeo
+                ? 'Kênh BLV bị chặn vùng (geo), đang tự chuyển server khác…'
+                : `Server trả lỗi ${info.status}, đang tự chuyển server dự phòng…`
+            );
+            setStreamIdx((prev) => prev + 1);
+            return;
+          }
           setPlaybackError(
-            errorType === mpegts.ErrorTypes.NETWORK_ERROR
-              ? 'Máy chủ FLV đang không phản hồi hoặc từ chối kết nối. Vui lòng thử server hoặc trận khác.'
-              : 'Không thể giải mã luồng FLV trên trình duyệt hiện tại. Vui lòng chọn server HLS hoặc thử lại.'
+            isGeo
+              ? 'Kênh BLV này đang chặn IP nước ngoài (lỗi 403 vùng địa lý) trên bản Preview. Vui lòng chọn server khác (ví dụ Nhà Đài) hoặc xem trực tiếp trên app Android tại Việt Nam.'
+              : `Máy chủ phát hiện đang từ chối kết nối (HTTP ${info.status}). Vui lòng chọn server khác.`
           );
-          setStatusText('Lỗi luồng FLV');
+          setStatusText(isGeo ? 'Chặn vùng địa lý (geo)' : `Lỗi máy chủ ${info.status}`);
+          return;
+        }
+        startPlayback();
+      })
+      .catch(() => {
+        if (!effectDisposed) {
+          startPlayback();
         }
       });
 
-      flvPlayer.attachMediaElement(video);
-      flvPlayer.load();
-      Promise.resolve(flvPlayer.play()).catch(() => undefined);
-      setStatusText(`Đang kết nối FLV · ${currentStream.label}`);
-
-      return () => {
-        cancelled = true;
-        window.clearInterval(watchdog);
-        video.removeEventListener('playing', onPlaying);
-        destroyEngines();
-      };
-    } else {
-      setPlaybackError('Trình duyệt hiện tại không hỗ trợ phát trực tiếp định dạng luồng này. Vui lòng chọn server HLS.');
-      setStatusText('Không hỗ trợ định dạng');
-    }
-
     return () => {
-      destroyEngines();
+      effectDisposed = true;
+      checkController.abort();
+      if (engineCleanup) {
+        engineCleanup();
+      } else {
+        destroyEngines();
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [match.id, streamIdx, networkProfile]);
@@ -509,7 +555,10 @@ export function FullscreenPlayer({
               {match.streams.length > 1 && (
                 <button
                   type="button"
-                  onClick={() => setStreamIdx((i) => (i + 1) % match.streams.length)}
+                  onClick={() => {
+                    manualSelectRef.current = false;
+                    setStreamIdx((i) => (i + 1) % match.streams.length);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-2 text-sm font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4" />
@@ -562,15 +611,6 @@ export function FullscreenPlayer({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setShowStreamInfo((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-medium text-white transition-colors whitespace-nowrap cursor-pointer"
-            aria-label="Thông tin luồng stream và header"
-          >
-            <Info className="w-4 h-4" />
-            <span className="hidden sm:inline">Header</span>
-          </button>
-          <button
-            type="button"
             onClick={toggleFullscreen}
             className="inline-flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 p-2 text-white transition-colors cursor-pointer"
             aria-label={isNativeFullscreen ? 'Thu nhỏ màn hình' : 'Phóng to toàn màn hình'}
@@ -580,26 +620,7 @@ export function FullscreenPlayer({
         </div>
       </div>
 
-      {/* Optional stream URL & custom header inspector */}
-      {showStreamInfo && currentStream && (
-        <div className="absolute top-18 right-5 max-w-md w-[calc(100%-2.5rem)] rounded-xl bg-[#0b1220]/95 border border-slate-700 p-4 text-xs text-slate-200 shadow-2xl">
-          <div className="font-semibold text-white mb-2">Luồng đang chọn ({currentStream.format.toUpperCase()})</div>
-          <p className="font-mono text-[11px] break-all text-sky-300 mb-2">{currentStream.url}</p>
-          <div className="space-y-1">
-            {Object.keys(currentStream.headers).length === 0 ? (
-              <p className="text-slate-400">Không yêu cầu header bổ sung.</p>
-            ) : (
-              Object.entries(currentStream.headers).map(([k, v]) => (
-                <p key={k} className="font-mono text-[11px] break-all text-slate-300">
-                  <span className="text-slate-400">{k}:</span> {v}
-                </p>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Bottom server & weak-Wi-Fi switcher */}
+      {/* Bottom server switcher */}
       <div
         className={`absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-5 py-4 flex flex-wrap items-center justify-end gap-3 transition-opacity duration-200 ${
           controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -610,7 +631,10 @@ export function FullscreenPlayer({
             <button
               key={s.id}
               type="button"
-              onClick={() => setStreamIdx(idx)}
+              onClick={() => {
+                manualSelectRef.current = true;
+                setStreamIdx(idx);
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 idx === streamIdx
                   ? 'bg-sky-500 text-white'
@@ -620,24 +644,6 @@ export function FullscreenPlayer({
               {s.label}
             </button>
           ))}
-
-          <div className="flex items-center gap-1 bg-black/50 rounded-lg p-1 ml-1">
-            <Wifi className="w-3.5 h-3.5 text-sky-300 ml-1.5" aria-hidden="true" />
-            {(['weak', 'auto', 'hd'] as NetworkProfile[]).map((prof) => (
-              <button
-                key={prof}
-                type="button"
-                onClick={() => onNetworkProfileChange(prof)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  networkProfile === prof
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {PROFILE_LABELS[prof]}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
     </div>

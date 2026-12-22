@@ -32,14 +32,33 @@ object NetworkClientFactory {
     @Volatile
     private var initialized = false
 
-    private val delegatingCronetInterceptor = object : Interceptor {
-        override fun intercept(chain: Interceptor.Chain): Response {
-            val cronetInterceptor = cronetInterceptorRef.get()
-            return if (cronetInterceptor != null) {
-                cronetInterceptor.intercept(chain)
-            } else {
-                chain.proceed(chain.request())
-            }
+    private val liveNoCacheInterceptor = Interceptor { chain ->
+        val original = chain.request()
+        val urlLower = original.url.toString().lowercase()
+        val isLiveMedia = urlLower.contains(".flv") || urlLower.contains(".m3u8") || urlLower.contains(".ts")
+        if (isLiveMedia) {
+            chain.proceed(
+                original.newBuilder()
+                    .header("Cache-Control", "no-cache, no-store")
+                    .header("Pragma", "no-cache")
+                    .build()
+            )
+        } else {
+            chain.proceed(original)
+        }
+    }
+
+    private val delegatingCronetInterceptor = Interceptor { chain ->
+        val urlLower = chain.request().url.toString().lowercase()
+        // Luồng FLV trực tiếp mở kết nối vô hạn: đi thẳng OkHttp để tránh kẹt/reset Cronet trên một số TV Box
+        if (urlLower.contains(".flv")) {
+            return@Interceptor chain.proceed(chain.request())
+        }
+        val cronetInterceptor = cronetInterceptorRef.get()
+        if (cronetInterceptor != null) {
+            cronetInterceptor.intercept(chain)
+        } else {
+            chain.proceed(chain.request())
         }
     }
 
@@ -51,14 +70,17 @@ object NetworkClientFactory {
 
         return OkHttpClient.Builder()
             .connectionPool(ConnectionPool(6, 90, TimeUnit.SECONDS))
-            .connectTimeout(7, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            // QUAN TRỌNG: Tắt callTimeout (0 = không giới hạn tổng thời gian),
+            // vì callTimeout(20s) trước đó cắt ngang luồng FLV trực tiếp mỗi 20 giây gây đứng hình & lặp lại!
+            .callTimeout(0, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
-            // CronetInterceptor đặt ở cuối để dùng Cronet làm transport engine cho toàn bộ OkHttp
+            .addInterceptor(liveNoCacheInterceptor)
+            // CronetInterceptor đặt ở cuối để dùng Cronet làm transport engine cho API, ảnh và HLS
             .addInterceptor(delegatingCronetInterceptor)
             .build()
     }

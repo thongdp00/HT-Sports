@@ -47,8 +47,7 @@ class MainActivity : AppCompatActivity() {
                 SportCategory.TENNIS,
                 SportCategory.BASKETBALL,
                 SportCategory.VOLLEYBALL,
-                SportCategory.BILLIARDS,
-                SportCategory.ALL
+                SportCategory.BILLIARDS
             ),
             selected = selectedSport,
             onSelect = { sport ->

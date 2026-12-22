@@ -34,7 +34,10 @@ class EasportScraper(
         private val BLOCKED_PATTERNS = listOf(
             "vua san co",
             "vuasanco",
-            "vua-san-co"
+            "vua-san-co",
+            "ga vang 24h",
+            "gavang24h",
+            "ga-vang-24h"
         )
 
         private const val ANTLIVE_LOGO =
@@ -156,7 +159,7 @@ class EasportScraper(
         val html = fetchHtml(LIVING_INTERIOR_URL) ?: return null
         val marker = """\"initialMatchBoard\":"""
         val start = html.indexOf(marker).takeIf { it >= 0 } ?: return null
-        val rawSliceEnd = minOf(html.length, start + marker.length + 450_000)
+        val rawSliceEnd = minOf(html.length, start + marker.length + 900_000)
         val unescaped = html.substring(start + marker.length, rawSliceEnd)
             .replace("\\u0026", "&")
             .replace("\\\"", "\"")
