@@ -45,6 +45,7 @@
 }
 
 /* D-pad & keyboard focus ring optimized for 10-foot Android TV legibility */
+.tv-focusable:focus,
 .tv-focusable:focus-visible,
 .tv-focusable[data-focused="true"] {
   outline: none;

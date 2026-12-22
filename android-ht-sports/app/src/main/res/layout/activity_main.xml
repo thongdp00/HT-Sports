@@ -29,6 +29,9 @@
             android:layout_marginStart="20dp"
             android:layout_weight="1"
             android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="false"
+            android:nextFocusDown="@id/sourceRecycler"
             android:overScrollMode="never" />
     </LinearLayout>
 
@@ -47,6 +50,9 @@
         android:layout_marginTop="16dp"
         android:layout_weight="1"
         android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
+        android:focusable="false"
+        android:nextFocusUp="@id/categoryRecycler"
         android:overScrollMode="never" />
 
 </LinearLayout>

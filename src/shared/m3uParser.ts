@@ -176,10 +176,11 @@ function buildSortKey(timeText: string, dateText: string, isLive: boolean): numb
   return liveBoost + mo * 10_000 + d * 1_000 + (Number.isFinite(h) ? h : 99) * 60 + (Number.isFinite(m) ? m : 99);
 }
 
-function detectFormat(url: string): 'hls' | 'flv' | 'other' {
+function detectFormat(url: string, formatTag?: string): 'hls' | 'flv' | 'other' {
   const lower = url.toLowerCase();
-  if (lower.includes('.m3u8')) return 'hls';
-  if (lower.includes('.flv')) return 'flv';
+  const tag = (formatTag ?? '').toUpperCase();
+  if (lower.includes('.m3u8') || tag.includes('HLS')) return 'hls';
+  if (lower.includes('.flv') || tag.includes('FLV')) return 'flv';
   return 'other';
 }
 
@@ -320,7 +321,7 @@ export function parseEasportM3u(rawM3u: string): ParseEasportResult {
     const sport = detectSport(rawTitle, logoA);
     const isLive = detectIsLive(rawTitle);
     const parsedTitle = cleanDisplayTitle(rawTitle);
-    const format = detectFormat(cleanUrl);
+    const format = detectFormat(cleanUrl, parsedTitle.formatTag);
     const quality = detectQuality(parsedTitle.commentator, parsedTitle.formatTag, cleanUrl);
 
     const streamLabelParts: string[] = [];

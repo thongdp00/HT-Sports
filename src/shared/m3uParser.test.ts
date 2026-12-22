@@ -91,3 +91,14 @@ https://live05.wecile.app/live/ars-che.m3u8
   assert.equal(result.matches[0].teamB, 'Chelsea');
 });
 
+test('detects flv format from [FLV] tag even without .flv extension in URL', () => {
+  const m3uTaggedFlv = `#EXTM3U
+#EXTINF:-1 tvg-logo="https://imgts.sportpulseapiz.com/football/team/a/image/small" group-title="Cola TV",🔴 19:00 ⚽ Team A vs Team B (BLV X) [flv]
+https://live05.wecile.app/live/stream123
+`;
+  const result = parseEasportM3u(m3uTaggedFlv);
+  assert.equal(result.matches.length, 1);
+  assert.equal(result.matches[0].streams[0].format, 'flv');
+});
+
+

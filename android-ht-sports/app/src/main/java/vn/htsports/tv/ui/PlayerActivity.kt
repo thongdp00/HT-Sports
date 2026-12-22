@@ -16,6 +16,7 @@ import androidx.media3.ui.PlayerView
 import vn.htsports.tv.HTSportsApp
 import vn.htsports.tv.R
 import vn.htsports.tv.data.DeviceSessionManager
+import vn.htsports.tv.data.SessionPlaylistStore
 import vn.htsports.tv.model.MatchItem
 import vn.htsports.tv.model.NetworkProfile
 import vn.htsports.tv.player.PlayerEngine
@@ -28,8 +29,8 @@ import vn.htsports.tv.player.PlayerEngine
 class PlayerActivity : AppCompatActivity() {
 
     companion object {
+        const val EXTRA_MATCH_ID = "extra_match_id"
         const val EXTRA_MATCH = "extra_match"
-        const val EXTRA_PLAYLIST = "extra_playlist"
     }
 
     private lateinit var playerView: PlayerView
@@ -55,12 +56,16 @@ class PlayerActivity : AppCompatActivity() {
         titleText = findViewById(R.id.playerMatchTitle)
         statusText = findViewById(R.id.playerStatus)
 
+        val matchId = intent.getStringExtra(EXTRA_MATCH_ID)
         @Suppress("DEPRECATION")
-        val initialMatch = intent.getSerializableExtra(EXTRA_MATCH) as? MatchItem
-        @Suppress("DEPRECATION", "UNCHECKED_CAST")
-        val incomingList = intent.getSerializableExtra(EXTRA_PLAYLIST) as? ArrayList<MatchItem>
+        val fallbackMatch = if (matchId == null) {
+            intent.getSerializableExtra(EXTRA_MATCH) as? MatchItem
+        } else null
 
-        playlist = incomingList?.takeIf { it.isNotEmpty() }
+        val cachedList = SessionPlaylistStore.getAll()
+        val initialMatch = SessionPlaylistStore.findById(matchId) ?: fallbackMatch
+
+        playlist = cachedList.takeIf { it.isNotEmpty() }
             ?: listOfNotNull(initialMatch)
         currentMatchIndex = playlist.indexOfFirst { it.id == initialMatch?.id }.coerceAtLeast(0)
 
@@ -137,8 +142,17 @@ class PlayerActivity : AppCompatActivity() {
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                 switchMatch(1); true
             }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                showOverlayTemporarily(); true
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A -> {
+                if (overlayBar.visibility != View.VISIBLE) {
+                    showOverlayTemporarily()
+                    findViewById<Button>(R.id.btnNextChannel).requestFocus()
+                    true
+                } else {
+                    super.onKeyDown(keyCode, event)
+                }
             }
             else -> super.onKeyDown(keyCode, event)
         }
@@ -151,6 +165,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         hideHandler.removeCallbacksAndMessages(null)
+        PlayerEngine.clearStatusListener()
         playerView.player = null
         super.onDestroy()
     }

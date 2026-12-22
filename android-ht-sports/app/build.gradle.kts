@@ -62,9 +62,11 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
 
-    // OkHttp connection pool tái sử dụng TCP/TLS giúp chuyển kênh tức thì
+    // OkHttp + Cronet làm engine truyền tải bên dưới (HTTP/3, QUIC, kết nối lại nhanh khi Wi-Fi yếu)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.net.cronet:cronet-okhttp:0.1.2")
+    implementation("com.google.android.gms:play-services-cronet:18.1.1")
 
-    // Coil tải logo đội bóng (imgts.sportpulseapiz.com) nhẹ RAM cho TV Box
+    // Coil tải logo đội bóng (imgts.sportpulseapiz.com) nhẹ RAM cho TV Box 2GB
     implementation("io.coil-kt:coil:2.7.0")
 }

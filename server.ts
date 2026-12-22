@@ -1,6 +1,8 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import JSZip from 'jszip';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
@@ -360,12 +362,21 @@ async function startServer(): Promise<void> {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
+    let clientClosed = false;
+    res.on('close', () => {
+      clientClosed = true;
+      clearTimeout(timer);
+      controller.abort();
+    });
+
     try {
       const upstream = await fetch(rawUrl, {
         signal: controller.signal,
         redirect: 'follow',
         headers: forwardHeaders,
       });
+      // Headers received: stop connect timeout so live FLV/TS streams stay open indefinitely
+      clearTimeout(timer);
 
       if (!upstream.ok) {
         res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
@@ -373,10 +384,15 @@ async function startServer(): Promise<void> {
       }
 
       const contentType = upstream.headers.get('content-type') || '';
+      const lowerUrl = rawUrl.toLowerCase();
       const isPlaylist =
-        rawUrl.toLowerCase().includes('.m3u8') ||
+        lowerUrl.includes('.m3u8') ||
         contentType.includes('mpegurl') ||
         contentType.includes('x-mpegURL');
+      const isFlv =
+        lowerUrl.includes('.flv') ||
+        contentType.toLowerCase().includes('x-flv') ||
+        contentType.toLowerCase().includes('/flv');
 
       if (isPlaylist) {
         const text = await upstream.text();
@@ -384,16 +400,27 @@ async function startServer(): Promise<void> {
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
         res.send(rewritten);
+      } else if (upstream.body) {
+        res.setHeader('Content-Type', isFlv ? 'video/x-flv' : (contentType || 'video/mp2t'));
+        res.setHeader('Cache-Control', isFlv ? 'no-store' : 'public, max-age=10');
+        res.setHeader('X-Accel-Buffering', 'no');
+        const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream);
+        nodeStream.on('error', () => {
+          if (!res.headersSent) {
+            res.status(502).end();
+          } else {
+            res.end();
+          }
+        });
+        nodeStream.pipe(res);
       } else {
-        res.setHeader('Content-Type', contentType || 'video/mp2t');
-        res.setHeader('Cache-Control', 'public, max-age=10');
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        res.send(buf);
+        res.status(502).json({ error: 'Empty upstream stream body' });
       }
     } catch {
-      res.status(502).json({ error: 'Stream upstream unreachable' });
-    } finally {
       clearTimeout(timer);
+      if (!clientClosed && !res.headersSent) {
+        res.status(502).json({ error: 'Stream upstream unreachable' });
+      }
     }
   });
 

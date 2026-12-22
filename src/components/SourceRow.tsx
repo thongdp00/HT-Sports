@@ -53,6 +53,7 @@ export function SourceRow({ group, focusedMatchId, onSelectMatch }: SourceRowPro
 
       <div
         ref={rowRef}
+        data-tv-row="source"
         className="tv-scroll-row flex items-start gap-4 overflow-x-auto pb-2 px-1 -mx-1"
       >
         {group.matches.map((match) => (

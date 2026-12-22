@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
+import mpegts from 'mpegts.js';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -39,6 +40,7 @@ export function FullscreenPlayer({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const mpegtsRef = useRef<mpegts.Player | null>(null);
   const hideTimerRef = useRef<number | null>(null);
 
   const [streamIdx, setStreamIdx] = useState(0);
@@ -152,24 +154,43 @@ export function FullscreenPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [match.id, streamIdx]);
 
-  // Reuse <video> element and re-attach hls.js cleanly for lag-free channel switching
+  // Reuse <video> element and re-attach hls.js / mpegts.js cleanly for lag-free channel switching
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !currentStream) return;
 
     setPlaybackError(null);
 
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
+    const destroyEngines = () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      if (mpegtsRef.current) {
+        try {
+          mpegtsRef.current.pause();
+          mpegtsRef.current.unload();
+          mpegtsRef.current.detachMediaElement();
+          mpegtsRef.current.destroy();
+        } catch {
+          // Ignore teardown errors during rapid channel switching
+        }
+        mpegtsRef.current = null;
+      }
+      video.removeAttribute('src');
+      video.load();
+    };
+
+    destroyEngines();
 
     const params = new URLSearchParams({ url: currentStream.url });
     if (currentStream.headers['Referer']) params.set('ref', currentStream.headers['Referer']);
     if (currentStream.headers['User-Agent']) params.set('ua', currentStream.headers['User-Agent']);
     const proxyUrl = `/api/stream-proxy?${params.toString()}`;
 
-    const isHls = currentStream.format === 'hls' || currentStream.url.toLowerCase().includes('.m3u8');
+    const lowerUrl = currentStream.url.toLowerCase();
+    const isHls = currentStream.format === 'hls' || lowerUrl.includes('.m3u8');
+    const isFlv = currentStream.format === 'flv' || /\.flv(\?|$)/i.test(lowerUrl);
 
     if (isHls && Hls.isSupported()) {
       const config =
@@ -215,14 +236,14 @@ export function FullscreenPlayer({
               setStatusText('Mạng yếu hoặc server lỗi, đang tự chuyển link dự phòng…');
               setStreamIdx((prev) => prev + 1);
             } else {
-              setPlaybackError('Không thể tải luồng phát trực tiếp từ máy chủ gốc trong môi trường trình duyệt. Trên Android TV (ExoPlayer), link và header riêng sẽ được phát trực tiếp qua OkHttp.');
+              setPlaybackError('Không thể tải luồng phát trực tiếp từ máy chủ gốc. Vui lòng thử server hoặc trận khác.');
               setStatusText('Tạm gián đoạn kết nối');
             }
           } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
             hls.recoverMediaError();
           } else {
-            setPlaybackError('Luồng video này yêu cầu bộ giải mã ExoPlayer trên Android TV.');
-            setStatusText('Không tương thích codec trình duyệt');
+            setPlaybackError('Codec của luồng này không tương thích với trình duyệt. Vui lòng chọn server dự phòng.');
+            setStatusText('Không tương thích codec');
           }
         }
       });
@@ -233,16 +254,67 @@ export function FullscreenPlayer({
       video.src = proxyUrl;
       video.play().catch(() => undefined);
       setStatusText(`Đang phát · ${currentStream.label}`);
+    } else if (isFlv && mpegts.isSupported()) {
+      let cancelled = false;
+      const flvPlayer = mpegts.createPlayer(
+        {
+          type: 'flv',
+          url: proxyUrl,
+          isLive: true,
+          cors: true,
+        },
+        {
+          enableWorker: false,
+          enableStashBuffer: networkProfile === 'weak',
+          stashInitialSize: networkProfile === 'weak' ? 384 : 128,
+          lazyLoad: false,
+          autoCleanupSourceBuffer: true,
+          autoCleanupMaxBackwardDuration: 20,
+          autoCleanupMinBackwardDuration: 10,
+        }
+      );
+      mpegtsRef.current = flvPlayer;
+
+      const onPlaying = () => {
+        if (cancelled) return;
+        setPlaybackError(null);
+        setStatusText(`Đang phát FLV · ${currentStream.label}`);
+      };
+      video.addEventListener('playing', onPlaying);
+
+      flvPlayer.on(mpegts.Events.ERROR, (errorType) => {
+        if (cancelled) return;
+        cancelled = true;
+        if (streamIdx + 1 < match.streams.length) {
+          setStatusText('Luồng FLV tạm gián đoạn, đang chuyển server dự phòng…');
+          setStreamIdx((prev) => prev + 1);
+        } else {
+          setPlaybackError(
+            errorType === mpegts.ErrorTypes.NETWORK_ERROR
+              ? 'Máy chủ FLV đang không phản hồi hoặc từ chối kết nối. Vui lòng thử server hoặc trận khác.'
+              : 'Không thể giải mã luồng FLV trên trình duyệt hiện tại. Vui lòng chọn server HLS hoặc thử lại.'
+          );
+          setStatusText('Lỗi luồng FLV');
+        }
+      });
+
+      flvPlayer.attachMediaElement(video);
+      flvPlayer.load();
+      Promise.resolve(flvPlayer.play()).catch(() => undefined);
+      setStatusText(`Đang kết nối FLV · ${currentStream.label}`);
+
+      return () => {
+        cancelled = true;
+        video.removeEventListener('playing', onPlaying);
+        destroyEngines();
+      };
     } else {
-      setPlaybackError('Định dạng luồng FLV được hỗ trợ trực tiếp trên Android (ExoPlayer) trong bộ mã nguồn Kotlin đính kèm.');
-      setStatusText('Định dạng cần ExoPlayer');
+      setPlaybackError('Trình duyệt hiện tại không hỗ trợ phát trực tiếp định dạng luồng này. Vui lòng chọn server HLS.');
+      setStatusText('Không hỗ trợ định dạng');
     }
 
     return () => {
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
+      destroyEngines();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [match.id, streamIdx, networkProfile]);

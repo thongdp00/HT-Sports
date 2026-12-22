@@ -89,7 +89,8 @@ class EasportScraper(
         val html = fetchHtml(LIVING_INTERIOR_URL) ?: return null
         val marker = """\"initialMatchBoard\":"""
         val start = html.indexOf(marker).takeIf { it >= 0 } ?: return null
-        val unescaped = html.substring(start + marker.length, minOf(html.length, start + 1_500_000))
+        val rawSliceEnd = minOf(html.length, start + marker.length + 450_000)
+        val unescaped = html.substring(start + marker.length, rawSliceEnd)
             .replace("\\u0026", "&")
             .replace("\\\"", "\"")
             .replace("\\\\", "\\")
@@ -244,9 +245,10 @@ class EasportScraper(
                         rawTitle.contains("LIVE", ignoreCase = true)
 
                     val parsedTitle = parseTitle(rawTitle)
+                    val tagUpper = parsedTitle.formatTag?.uppercase().orEmpty()
                     val format = when {
-                        cleanUrl.contains(".m3u8", ignoreCase = true) -> "hls"
-                        cleanUrl.contains(".flv", ignoreCase = true) -> "flv"
+                        cleanUrl.contains(".m3u8", ignoreCase = true) || tagUpper.contains("HLS") -> "hls"
+                        cleanUrl.contains(".flv", ignoreCase = true) || tagUpper.contains("FLV") -> "flv"
                         else -> "other"
                     }
                     val isHd = rawTitle.contains("HD", ignoreCase = true)

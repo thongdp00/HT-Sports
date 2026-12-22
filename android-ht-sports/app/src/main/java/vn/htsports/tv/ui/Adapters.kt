@@ -1,13 +1,16 @@
 package vn.htsports.tv.ui
 
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import coil.size.Precision
 import vn.htsports.tv.R
 import vn.htsports.tv.model.MatchItem
 import vn.htsports.tv.model.SourceGroup
@@ -49,20 +52,43 @@ class CategoryAdapter(
             if (isSelected) R.drawable.bg_category_active else R.drawable.bg_category_idle
         )
 
-        holder.container.setOnClickListener {
-            selected = item
-            notifyDataSetChanged()
-            onSelect(item)
+        val selectCategory: () -> Unit = {
+            if (selected != item) {
+                val prevIdx = items.indexOf(selected)
+                selected = item
+                if (prevIdx >= 0) notifyItemChanged(prevIdx)
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) notifyItemChanged(pos)
+                onSelect(item)
+            }
+        }
+
+        holder.container.setOnClickListener { selectCategory() }
+        holder.container.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_UP && isConfirmKey(keyCode)) {
+                selectCategory()
+                true
+            } else {
+                false
+            }
         }
 
         holder.container.setOnFocusChangeListener { v, hasFocus ->
+            v.animate().cancel()
             v.animate()
-                .scaleX(if (hasFocus) 1.05f else 1.0f)
-                .scaleY(if (hasFocus) 1.05f else 1.0f)
-                .setDuration(140)
+                .scaleX(if (hasFocus) 1.035f else 1.0f)
+                .scaleY(if (hasFocus) 1.035f else 1.0f)
+                .setDuration(90)
                 .start()
         }
     }
+}
+
+private fun isConfirmKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+        keyCode == KeyEvent.KEYCODE_ENTER ||
+        keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+        keyCode == KeyEvent.KEYCODE_BUTTON_A
 }
 
 class SourceRowAdapter(
@@ -73,27 +99,44 @@ class SourceRowAdapter(
     private var groups: List<SourceGroup> = emptyList()
 
     fun submitList(newGroups: List<SourceGroup>) {
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = groups.size
+            override fun getNewListSize(): Int = newGroups.size
+
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return groups[oldItemPosition].name == newGroups[newItemPosition].name
+            }
+
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return groups[oldItemPosition] == newGroups[newItemPosition]
+            }
+        })
         groups = newGroups
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
-    class VH(view: View) : RecyclerView.ViewHolder(view) {
+    class VH(view: View, onMatchClick: (MatchItem) -> Unit) : RecyclerView.ViewHolder(view) {
         val title: TextView = view.findViewById(R.id.sourceTitle)
         val rowRecycler: RecyclerView = view.findViewById(R.id.matchRowRecycler)
+        // Tái sử dụng 1 adapter duy nhất cho mỗi hàng, tránh hủy/tạo lại view khi cuộn trên TV Box RAM 2GB
+        val cardAdapter = MatchCardAdapter(onMatchClick)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_source_row, parent, false)
-        return VH(v).apply {
+        return VH(v, onMatchClick).apply {
             rowRecycler.layoutManager = LinearLayoutManager(
                 parent.context,
                 LinearLayoutManager.HORIZONTAL,
                 false
-            )
-            // Dùng chung view pool giảm cấp phát bộ nhớ trên Android TV Box yếu
+            ).apply {
+                initialPrefetchItemCount = 4
+            }
             rowRecycler.setRecycledViewPool(sharedPool)
             rowRecycler.setHasFixedSize(true)
+            rowRecycler.setItemViewCacheSize(2)
             rowRecycler.itemAnimator = null
+            rowRecycler.adapter = cardAdapter
         }
     }
 
@@ -102,14 +145,33 @@ class SourceRowAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val group = groups[position]
         holder.title.text = group.name
-        holder.rowRecycler.adapter = MatchCardAdapter(group.matches, onMatchClick)
+        holder.cardAdapter.submitMatches(group.matches)
     }
 }
 
 class MatchCardAdapter(
-    private val matches: List<MatchItem>,
     private val onMatchClick: (MatchItem) -> Unit
 ) : RecyclerView.Adapter<MatchCardAdapter.VH>() {
+
+    private var matches: List<MatchItem> = emptyList()
+
+    fun submitMatches(newMatches: List<MatchItem>) {
+        if (matches === newMatches) return
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = matches.size
+            override fun getNewListSize(): Int = newMatches.size
+
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return matches[oldItemPosition].id == newMatches[newItemPosition].id
+            }
+
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return matches[oldItemPosition] == newMatches[newItemPosition]
+            }
+        })
+        matches = newMatches
+        diff.dispatchUpdatesTo(this)
+    }
 
     class VH(view: View) : RecyclerView.ViewHolder(view) {
         val cardSurface: View = view.findViewById(R.id.matchCardSurface)
@@ -130,13 +192,20 @@ class MatchCardAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val match = matches[position]
+        val focused = holder.itemView.hasFocus()
+        holder.cardSurface.isSelected = focused
+        holder.itemView.animate().cancel()
+        holder.itemView.scaleX = if (focused) 1.03f else 1.0f
+        holder.itemView.scaleY = if (focused) 1.03f else 1.0f
+
         holder.timeText.text = match.displayTime
         holder.liveBadge.visibility = if (match.isLive) View.VISIBLE else View.GONE
         holder.title.text = match.title
 
         if (!match.logoUrl.isNullOrBlank()) {
             holder.logoA.load(match.logoUrl) {
-                size(120, 120)
+                size(96, 96)
+                precision(Precision.INEXACT)
                 placeholder(R.drawable.ic_ht_sports_logo)
                 error(R.drawable.ic_ht_sports_logo)
             }
@@ -159,13 +228,23 @@ class MatchCardAdapter(
         holder.teamBLabel.text = initialsB
 
         holder.itemView.setOnClickListener { onMatchClick(match) }
+        holder.itemView.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_UP && isConfirmKey(keyCode)) {
+                onMatchClick(match)
+                true
+            } else {
+                false
+            }
+        }
+        // Không đổi elevation động (gây giật bóng trên GPU yếu); selector trên cardSurface đổi viền mượt mà
         holder.itemView.setOnFocusChangeListener { v, hasFocus ->
+            holder.cardSurface.isSelected = hasFocus
+            v.animate().cancel()
             v.animate()
-                .scaleX(if (hasFocus) 1.045f else 1.0f)
-                .scaleY(if (hasFocus) 1.045f else 1.0f)
-                .setDuration(140)
+                .scaleX(if (hasFocus) 1.03f else 1.0f)
+                .scaleY(if (hasFocus) 1.03f else 1.0f)
+                .setDuration(90)
                 .start()
-            holder.cardSurface.elevation = if (hasFocus) 14f else 2f
         }
     }
 }

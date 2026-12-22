@@ -2,6 +2,7 @@
 import express from "express";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 import JSZip from "jszip";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
@@ -127,10 +128,11 @@ function buildSortKey(timeText, dateText, isLive) {
   const liveBoost = isLive ? 0 : 1e6;
   return liveBoost + mo * 1e4 + d * 1e3 + (Number.isFinite(h) ? h : 99) * 60 + (Number.isFinite(m) ? m : 99);
 }
-function detectFormat(url) {
+function detectFormat(url, formatTag) {
   const lower = url.toLowerCase();
-  if (lower.includes(".m3u8")) return "hls";
-  if (lower.includes(".flv")) return "flv";
+  const tag = (formatTag ?? "").toUpperCase();
+  if (lower.includes(".m3u8") || tag.includes("HLS")) return "hls";
+  if (lower.includes(".flv") || tag.includes("FLV")) return "flv";
   return "other";
 }
 function detectQuality(commentator, formatTag, url = "") {
@@ -239,7 +241,7 @@ function parseEasportM3u(rawM3u) {
     const sport = detectSport(rawTitle, logoA);
     const isLive = detectIsLive(rawTitle);
     const parsedTitle = cleanDisplayTitle(rawTitle);
-    const format = detectFormat(cleanUrl);
+    const format = detectFormat(cleanUrl, parsedTitle.formatTag);
     const quality = detectQuality(parsedTitle.commentator, parsedTitle.formatTag, cleanUrl);
     const streamLabelParts = [];
     if (parsedTitle.commentator) streamLabelParts.push(parsedTitle.commentator);
@@ -872,34 +874,54 @@ async function startServer() {
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1e4);
+    let clientClosed = false;
+    res.on("close", () => {
+      clientClosed = true;
+      clearTimeout(timer);
+      controller.abort();
+    });
     try {
       const upstream = await fetch(rawUrl, {
         signal: controller.signal,
         redirect: "follow",
         headers: forwardHeaders
       });
+      clearTimeout(timer);
       if (!upstream.ok) {
         res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
         return;
       }
       const contentType = upstream.headers.get("content-type") || "";
-      const isPlaylist = rawUrl.toLowerCase().includes(".m3u8") || contentType.includes("mpegurl") || contentType.includes("x-mpegURL");
+      const lowerUrl = rawUrl.toLowerCase();
+      const isPlaylist = lowerUrl.includes(".m3u8") || contentType.includes("mpegurl") || contentType.includes("x-mpegURL");
+      const isFlv = lowerUrl.includes(".flv") || contentType.toLowerCase().includes("x-flv") || contentType.toLowerCase().includes("/flv");
       if (isPlaylist) {
         const text = await upstream.text();
         const rewritten = rewriteHlsPlaylist(text, upstream.url || rawUrl, safeRef, ua);
         res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
         res.setHeader("Cache-Control", "no-store");
         res.send(rewritten);
+      } else if (upstream.body) {
+        res.setHeader("Content-Type", isFlv ? "video/x-flv" : contentType || "video/mp2t");
+        res.setHeader("Cache-Control", isFlv ? "no-store" : "public, max-age=10");
+        res.setHeader("X-Accel-Buffering", "no");
+        const nodeStream = Readable.fromWeb(upstream.body);
+        nodeStream.on("error", () => {
+          if (!res.headersSent) {
+            res.status(502).end();
+          } else {
+            res.end();
+          }
+        });
+        nodeStream.pipe(res);
       } else {
-        res.setHeader("Content-Type", contentType || "video/mp2t");
-        res.setHeader("Cache-Control", "public, max-age=10");
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        res.send(buf);
+        res.status(502).json({ error: "Empty upstream stream body" });
       }
     } catch {
-      res.status(502).json({ error: "Stream upstream unreachable" });
-    } finally {
       clearTimeout(timer);
+      if (!clientClosed && !res.headersSent) {
+        res.status(502).json({ error: "Stream upstream unreachable" });
+      }
     }
   });
   app.get("/api/android-source", (_req, res) => {

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Tv } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { filterSourcesByCriteria } from './shared/m3uParser';
 import type {
   MatchItem,
@@ -39,6 +39,7 @@ export default function App() {
 
   const [selectedSport, setSelectedSport] = useState<SportId>('all');
   const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
+  const lastMatchIdRef = useRef<string | null>(null);
 
   const [networkProfile, setNetworkProfile] = useState<NetworkProfile>(() => {
     try {
@@ -98,6 +99,108 @@ export default function App() {
     [filteredSources]
   );
 
+  // Auto-focus first match card (or last viewed match) once data loads so TV Remote OK works immediately
+  useEffect(() => {
+    if (activeMatch || filteredSources.length === 0) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const selector = lastMatchIdRef.current
+      ? `button[data-match-card="${lastMatchIdRef.current}"]`
+      : 'button[data-match-card]';
+    const target =
+      document.querySelector<HTMLButtonElement>(selector) ??
+      document.querySelector<HTMLButtonElement>('button[data-match-card]');
+    target?.focus({ preventScroll: true });
+  }, [filteredSources.length, activeMatch]);
+
+  // Spatial D-pad / Android TV Remote arrow navigation across category bar & source shelves
+  useEffect(() => {
+    if (activeMatch) return;
+
+    const getRows = (): HTMLButtonElement[][] => {
+      const rows: HTMLButtonElement[][] = [];
+      const navButtons = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('nav[data-tv-row="nav"] button')
+      );
+      if (navButtons.length > 0) rows.push(navButtons);
+
+      const sourceRows = document.querySelectorAll<HTMLElement>('div[data-tv-row="source"]');
+      sourceRows.forEach((row) => {
+        const cards = Array.from(row.querySelectorAll<HTMLButtonElement>('button[data-match-card]'));
+        if (cards.length > 0) rows.push(cards);
+      });
+      return rows;
+    };
+
+    const focusItem = (el: HTMLButtonElement | undefined) => {
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key;
+      if (
+        key !== 'ArrowRight' &&
+        key !== 'ArrowLeft' &&
+        key !== 'ArrowDown' &&
+        key !== 'ArrowUp' &&
+        key !== 'Ok' &&
+        key !== 'Select'
+      ) {
+        return;
+      }
+
+      const active = document.activeElement as HTMLButtonElement | null;
+
+      if (key === 'Ok' || key === 'Select') {
+        if (active && active.tagName === 'BUTTON') {
+          e.preventDefault();
+          active.click();
+        }
+        return;
+      }
+
+      const rows = getRows();
+      if (rows.length === 0) return;
+
+      let rowIdx = -1;
+      let colIdx = -1;
+      for (let r = 0; r < rows.length; r++) {
+        const c = active ? rows[r].indexOf(active) : -1;
+        if (c !== -1) {
+          rowIdx = r;
+          colIdx = c;
+          break;
+        }
+      }
+
+      e.preventDefault();
+      if (rowIdx === -1) {
+        // Nothing focused yet -> jump to first match card (or first category if empty)
+        const targetRow = rows.length > 1 ? rows[1] : rows[0];
+        focusItem(targetRow[0]);
+        return;
+      }
+
+      if (key === 'ArrowRight') {
+        focusItem(rows[rowIdx][Math.min(colIdx + 1, rows[rowIdx].length - 1)]);
+      } else if (key === 'ArrowLeft') {
+        focusItem(rows[rowIdx][Math.max(colIdx - 1, 0)]);
+      } else if (key === 'ArrowDown') {
+        const nextRow = Math.min(rowIdx + 1, rows.length - 1);
+        const nextCol = Math.min(colIdx, rows[nextRow].length - 1);
+        focusItem(rows[nextRow][nextCol]);
+      } else if (key === 'ArrowUp') {
+        const prevRow = Math.max(rowIdx - 1, 0);
+        const prevCol = Math.min(colIdx, rows[prevRow].length - 1);
+        focusItem(rows[prevRow][prevCol]);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMatch, filteredSources]);
+
   return (
     <div className="ht-tv-backdrop min-h-screen flex flex-col text-slate-100">
       {/* Top TV Header: Brand logo + Sport category tile bar (matches 9.jpg) + Actions */}
@@ -131,6 +234,7 @@ export default function App() {
 
           {/* Sport Category Tiles modeled closely after attached 9.jpg */}
           <nav
+            data-tv-row="nav"
             aria-label="Danh mục môn thể thao"
             className="w-full xl:w-auto xl:order-2 tv-scroll-row flex items-stretch justify-start xl:justify-center gap-2.5 overflow-x-auto py-1"
           >
@@ -161,13 +265,6 @@ export default function App() {
 
       {/* Main Content: Grouped TV source rows */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-8 pt-3 pb-10">
-        {loading && !data && (
-          <div className="py-24 flex flex-col items-center justify-center text-slate-300 gap-3">
-            <Tv className="w-8 h-8 text-sky-300 animate-pulse" />
-            <p className="text-sm font-medium">Đang tải danh sách trận đấu từ easport…</p>
-          </div>
-        )}
-
         {errorMsg && !data && (
           <div className="my-12 rounded-2xl bg-slate-900/80 border border-slate-700 p-8 text-center">
             <p className="text-sm text-slate-200 mb-4">{errorMsg}</p>
@@ -202,7 +299,10 @@ export default function App() {
             key={group.name}
             group={group}
             focusedMatchId={activeMatch?.id}
-            onSelectMatch={(match) => setActiveMatch(match)}
+            onSelectMatch={(match) => {
+              lastMatchIdRef.current = match.id;
+              setActiveMatch(match);
+            }}
           />
         ))}
       </main>

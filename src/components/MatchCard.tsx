@@ -23,7 +23,7 @@ export function MatchCard({ match, isFocused = false, onSelect }: MatchCardProps
       aria-label={`Xem ${match.title} từ ${match.source}${match.isLive ? ' (Đang trực tiếp)' : ''}`}
     >
       <div
-        className={`tv-focusable w-full h-[126px] rounded-[14px] bg-[#eaecef] group-hover:bg-white transition-all duration-150 flex flex-col items-center justify-between px-4 py-3 shadow-[0_6px_18px_rgba(0,0,0,0.28)] ${
+        className={`tv-focusable w-full h-[126px] rounded-[14px] bg-[#eaecef] group-hover:bg-white group-focus:bg-white group-focus:ring-3 group-focus:ring-[#67b7ff] group-focus:scale-[1.035] group-focus:shadow-[0_0_0_3px_#67b7ff,0_10px_26px_rgba(10,132,255,0.35)] transition-all duration-150 flex flex-col items-center justify-between px-4 py-3 shadow-[0_6px_18px_rgba(0,0,0,0.28)] ${
           isFocused ? 'ring-3 ring-[#67b7ff] scale-[1.035] bg-white' : ''
         }`}
       >
