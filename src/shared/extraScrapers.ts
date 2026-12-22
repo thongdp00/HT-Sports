@@ -199,3 +199,83 @@ export function parseLivingInteriorHtml(html: string): MatchItem[] {
 
   return results;
 }
+
+export const ANTLIVE_LOGO =
+  'https://raw.githubusercontent.com/quanlehong539/TVPub/refs/heads/main/AntLive_logo.webp';
+export const ANTLIVE_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36';
+
+export interface AntliveBlvChannel {
+  id: string;
+  name: string;
+  hlsUrl: string;
+  flvUrl: string;
+}
+
+export const ANTLIVE_BLV_CHANNELS: AntliveBlvChannel[] = [
+  { id: '18803049', name: 'MC Bé Soda', hlsUrl: 'https://live02.sssjiwjs.app/live/18803049_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/18803049_tsc.flv' },
+  { id: '08630179', name: 'MC Minh Anh', hlsUrl: 'https://live02.sssjiwjs.app/live/08630179_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/08630179_tsc.flv' },
+  { id: '81372019', name: 'MC Xuka', hlsUrl: 'https://live02.sssjiwjs.app/live/81372019_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/81372019_tsc.flv' },
+  { id: '13089167', name: 'BLV AK47', hlsUrl: 'https://live02.sssjiwjs.app/live/13089167_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/13089167_tsc.flv' },
+  { id: '33168120', name: 'BLV A Kim', hlsUrl: 'https://live02.sssjiwjs.app/live/33168120_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/33168120_tsc.flv' },
+  { id: '05694781', name: 'BLV Bon', hlsUrl: 'https://live02.sssjiwjs.app/live/05694781_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/05694781_tsc.flv' },
+  { id: '79717045', name: 'BLV Cháo Hành', hlsUrl: 'https://live02.sssjiwjs.app/live/79717045_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/79717045_tsc.flv' },
+  { id: '85217803', name: 'BLV Chí Phèo', hlsUrl: 'https://live02.sssjiwjs.app/live/85217803_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/85217803_tsc.flv' },
+  { id: '59907539', name: 'BLV Giàng A Hủ', hlsUrl: 'https://live02.sssjiwjs.app/live/59907539_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/59907539_tsc.flv' },
+  { id: '00654178', name: 'BLV Gullit', hlsUrl: 'https://live02.sssjiwjs.app/live/00654178_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/00654178_tsc.flv' },
+  { id: '02254511', name: 'BLV Hứa Văn Cường', hlsUrl: 'https://live02.sssjiwjs.app/live/02254511_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/02254511_tsc.flv' },
+  { id: '03228629', name: 'BLV Hầu Ka', hlsUrl: 'https://live02.sssjiwjs.app/live/03228629_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/03228629_tsc.flv' },
+  { id: '85342749', name: 'BLV Ji Chang Wook', hlsUrl: 'https://live02.sssjiwjs.app/live/85342749_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/85342749_tsc.flv' },
+  { id: '56477455', name: 'BLV Kem', hlsUrl: 'https://live02.sssjiwjs.app/live/56477455_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/56477455_tsc.flv' },
+  { id: '37324344', name: 'BLV Ken', hlsUrl: 'https://live02.sssjiwjs.app/live/37324344_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/37324344_tsc.flv' },
+  { id: '84440961', name: 'BLV Lucky', hlsUrl: 'https://live02.sssjiwjs.app/live/84440961_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/84440961_tsc.flv' },
+  { id: '37130641', name: 'BLV Lỏ', hlsUrl: 'https://live02.sssjiwjs.app/live/37130641_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/37130641_tsc.flv' },
+  { id: '19312362', name: 'BLV No Name', hlsUrl: 'https://live02.sssjiwjs.app/live/19312362_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/19312362_tsc.flv' },
+  { id: '31523779', name: 'BLV Sói Hoang', hlsUrl: 'https://live02.sssjiwjs.app/live/31523779_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/31523779_tsc.flv' },
+  { id: '57057843', name: 'BLV Spidey', hlsUrl: 'https://live02.sssjiwjs.app/live/57057843_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/57057843_tsc.flv' },
+  { id: '00580524', name: 'BLV Thạch Tú', hlsUrl: 'https://live02.sssjiwjs.app/live/00580524_tsc.m3u8', flvUrl: 'https://live02.sssjiwjs.app/live/00580524_tsc.flv' },
+];
+
+export function buildAntliveMatches(liveChannelIds: Set<string> = new Set()): MatchItem[] {
+  const headers = { 'User-Agent': ANTLIVE_UA };
+  return ANTLIVE_BLV_CHANNELS.map((ch, idx): MatchItem => {
+    const isLive = liveChannelIds.has(ch.id);
+    return {
+      id: `antilive-${ch.id}`,
+      source: 'Antilive',
+      sport: 'football',
+      isLive,
+      timeText: isLive ? 'Đang phát' : 'Chờ phát',
+      dateText: '',
+      displayTime: isLive ? 'TRỰC TIẾP' : 'AntLive',
+      title: ch.name,
+      teamA: ch.name,
+      teamB: 'AntLive',
+      logoA: ANTLIVE_LOGO,
+      logoB: ANTLIVE_LOGO,
+      commentator: ch.name,
+      streams: [
+        {
+          id: `antilive-${ch.id}-hls`,
+          label: `${ch.name} · HLS`,
+          url: ch.hlsUrl,
+          format: 'hls',
+          headers,
+          quality: 'HD',
+          commentator: ch.name,
+        },
+        {
+          id: `antilive-${ch.id}-flv`,
+          label: `${ch.name} · FLV (SV2)`,
+          url: ch.flvUrl,
+          format: 'flv',
+          headers,
+          quality: 'AUTO',
+          commentator: ch.name,
+        },
+      ],
+      sortKey: (isLive ? 0 : 1_000_000) + idx,
+    };
+  }).sort((a, b) => a.sortKey - b.sortKey);
+}
+

@@ -189,9 +189,20 @@ object PlayerEngine {
 
         val mediaSource = when {
             isHls -> {
+                val targetOffset = when (currentProfile) {
+                    NetworkProfile.WEAK -> 4_000L
+                    NetworkProfile.AUTO -> 3_000L
+                    NetworkProfile.HD -> 2_200L
+                }
+                val liveConfig = MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(targetOffset)
+                    .setMinOffsetMs(1_500L)
+                    .setMaxOffsetMs(9_000L)
+                    .build()
                 val mediaItem = MediaItem.Builder()
                     .setUri(stream.url)
                     .setMimeType(MimeTypes.APPLICATION_M3U8)
+                    .setLiveConfiguration(liveConfig)
                     .build()
                 HlsMediaSource.Factory(dataSourceFactory)
                     .setAllowChunklessPreparation(true)

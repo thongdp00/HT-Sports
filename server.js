@@ -304,6 +304,9 @@ function parseEasportM3u(rawM3u) {
         if (a.format === "hls") return -1;
         if (b.format === "hls") return 1;
       }
+      const aTsc = a.url.toLowerCase().includes("_tsc.m3u8");
+      const bTsc = b.url.toLowerCase().includes("_tsc.m3u8");
+      if (aTsc !== bTsc) return aTsc ? -1 : 1;
       if (a.quality !== b.quality) {
         if (a.quality === "HD") return -1;
         if (b.quality === "HD") return 1;
@@ -523,6 +526,73 @@ function parseLivingInteriorHtml(html) {
   }
   return results;
 }
+var ANTLIVE_LOGO = "https://raw.githubusercontent.com/quanlehong539/TVPub/refs/heads/main/AntLive_logo.webp";
+var ANTLIVE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36";
+var ANTLIVE_BLV_CHANNELS = [
+  { id: "18803049", name: "MC B\xE9 Soda", hlsUrl: "https://live02.sssjiwjs.app/live/18803049_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/18803049_tsc.flv" },
+  { id: "08630179", name: "MC Minh Anh", hlsUrl: "https://live02.sssjiwjs.app/live/08630179_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/08630179_tsc.flv" },
+  { id: "81372019", name: "MC Xuka", hlsUrl: "https://live02.sssjiwjs.app/live/81372019_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/81372019_tsc.flv" },
+  { id: "13089167", name: "BLV AK47", hlsUrl: "https://live02.sssjiwjs.app/live/13089167_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/13089167_tsc.flv" },
+  { id: "33168120", name: "BLV A Kim", hlsUrl: "https://live02.sssjiwjs.app/live/33168120_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/33168120_tsc.flv" },
+  { id: "05694781", name: "BLV Bon", hlsUrl: "https://live02.sssjiwjs.app/live/05694781_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/05694781_tsc.flv" },
+  { id: "79717045", name: "BLV Ch\xE1o H\xE0nh", hlsUrl: "https://live02.sssjiwjs.app/live/79717045_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/79717045_tsc.flv" },
+  { id: "85217803", name: "BLV Ch\xED Ph\xE8o", hlsUrl: "https://live02.sssjiwjs.app/live/85217803_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/85217803_tsc.flv" },
+  { id: "59907539", name: "BLV Gi\xE0ng A H\u1EE7", hlsUrl: "https://live02.sssjiwjs.app/live/59907539_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/59907539_tsc.flv" },
+  { id: "00654178", name: "BLV Gullit", hlsUrl: "https://live02.sssjiwjs.app/live/00654178_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/00654178_tsc.flv" },
+  { id: "02254511", name: "BLV H\u1EE9a V\u0103n C\u01B0\u1EDDng", hlsUrl: "https://live02.sssjiwjs.app/live/02254511_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/02254511_tsc.flv" },
+  { id: "03228629", name: "BLV H\u1EA7u Ka", hlsUrl: "https://live02.sssjiwjs.app/live/03228629_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/03228629_tsc.flv" },
+  { id: "85342749", name: "BLV Ji Chang Wook", hlsUrl: "https://live02.sssjiwjs.app/live/85342749_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/85342749_tsc.flv" },
+  { id: "56477455", name: "BLV Kem", hlsUrl: "https://live02.sssjiwjs.app/live/56477455_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/56477455_tsc.flv" },
+  { id: "37324344", name: "BLV Ken", hlsUrl: "https://live02.sssjiwjs.app/live/37324344_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/37324344_tsc.flv" },
+  { id: "84440961", name: "BLV Lucky", hlsUrl: "https://live02.sssjiwjs.app/live/84440961_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/84440961_tsc.flv" },
+  { id: "37130641", name: "BLV L\u1ECF", hlsUrl: "https://live02.sssjiwjs.app/live/37130641_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/37130641_tsc.flv" },
+  { id: "19312362", name: "BLV No Name", hlsUrl: "https://live02.sssjiwjs.app/live/19312362_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/19312362_tsc.flv" },
+  { id: "31523779", name: "BLV S\xF3i Hoang", hlsUrl: "https://live02.sssjiwjs.app/live/31523779_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/31523779_tsc.flv" },
+  { id: "57057843", name: "BLV Spidey", hlsUrl: "https://live02.sssjiwjs.app/live/57057843_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/57057843_tsc.flv" },
+  { id: "00580524", name: "BLV Th\u1EA1ch T\xFA", hlsUrl: "https://live02.sssjiwjs.app/live/00580524_tsc.m3u8", flvUrl: "https://live02.sssjiwjs.app/live/00580524_tsc.flv" }
+];
+function buildAntliveMatches(liveChannelIds = /* @__PURE__ */ new Set()) {
+  const headers = { "User-Agent": ANTLIVE_UA };
+  return ANTLIVE_BLV_CHANNELS.map((ch, idx) => {
+    const isLive = liveChannelIds.has(ch.id);
+    return {
+      id: `antilive-${ch.id}`,
+      source: "Antilive",
+      sport: "football",
+      isLive,
+      timeText: isLive ? "\u0110ang ph\xE1t" : "Ch\u1EDD ph\xE1t",
+      dateText: "",
+      displayTime: isLive ? "TR\u1EF0C TI\u1EBEP" : "AntLive",
+      title: ch.name,
+      teamA: ch.name,
+      teamB: "AntLive",
+      logoA: ANTLIVE_LOGO,
+      logoB: ANTLIVE_LOGO,
+      commentator: ch.name,
+      streams: [
+        {
+          id: `antilive-${ch.id}-hls`,
+          label: `${ch.name} \xB7 HLS`,
+          url: ch.hlsUrl,
+          format: "hls",
+          headers,
+          quality: "HD",
+          commentator: ch.name
+        },
+        {
+          id: `antilive-${ch.id}-flv`,
+          label: `${ch.name} \xB7 FLV (SV2)`,
+          url: ch.flvUrl,
+          format: "flv",
+          headers,
+          quality: "AUTO",
+          commentator: ch.name
+        }
+      ],
+      sortKey: (isLive ? 0 : 1e6) + idx
+    };
+  }).sort((a, b) => a.sortKey - b.sortKey);
+}
 
 // src/shared/fallbackMatches.ts
 var FALLBACK_M3U = `#EXTM3U
@@ -582,13 +652,15 @@ var allowedStreamHosts = /* @__PURE__ */ new Set([
   "live3979.zundrixmediapipeline.com",
   "live05.wecile.app",
   "live05.yefpwmc.app",
-  "livecdn321.cdnfastter.xyz"
+  "livecdn321.cdnfastter.xyz",
+  "live02.sssjiwjs.app"
 ]);
 var allowedImageHosts = /* @__PURE__ */ new Set([
   "imgts.sportpulseapiz.com",
   "img.cltvap.cc",
   "apiv3.apifootball.com",
-  "global-cdn.cdnx.tech"
+  "global-cdn.cdnx.tech",
+  "raw.githubusercontent.com"
 ]);
 async function fetchTextWithTimeout(url, headers, timeoutMs) {
   const controller = new AbortController();
@@ -623,6 +695,32 @@ async function fetchLivingInteriorMatches() {
     return [];
   }
 }
+async function fetchAntliveMatches() {
+  const liveIds = /* @__PURE__ */ new Set();
+  await Promise.allSettled(
+    ANTLIVE_BLV_CHANNELS.map(async (ch) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2200);
+      try {
+        const res = await fetch(ch.hlsUrl, {
+          method: "GET",
+          signal: controller.signal,
+          headers: { "User-Agent": ANTLIVE_UA, Accept: "*/*" }
+        });
+        if (res.ok) {
+          const text = await res.text();
+          if (text.includes("#EXTM3U")) {
+            liveIds.add(ch.id);
+          }
+        }
+      } catch {
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+  return buildAntliveMatches(liveIds);
+}
 function recordAllowedHosts(data) {
   for (const match of data.matches) {
     if (match.logoA) {
@@ -655,7 +753,7 @@ function buildExtraGroup(name, groupMatches) {
   };
 }
 async function fetchAllSourcesFresh() {
-  const [easportRes, livingRes] = await Promise.allSettled([
+  const [easportRes, livingRes, antliveRes] = await Promise.allSettled([
     fetchTextWithTimeout(
       EASPORT_URL,
       {
@@ -665,7 +763,8 @@ async function fetchAllSourcesFresh() {
       },
       9e3
     ),
-    fetchLivingInteriorMatches()
+    fetchLivingInteriorMatches(),
+    fetchAntliveMatches()
   ]);
   let baseParsed = null;
   if (easportRes.status === "fulfilled") {
@@ -677,7 +776,8 @@ async function fetchAllSourcesFresh() {
     console.warn("Easport live fetch unavailable:", easportRes.reason instanceof Error ? easportRes.reason.message : String(easportRes.reason));
   }
   const livingMatches = livingRes.status === "fulfilled" ? livingRes.value : [];
-  if (!baseParsed && livingMatches.length === 0) {
+  const antliveMatches = antliveRes.status === "fulfilled" ? antliveRes.value : buildAntliveMatches();
+  if (!baseParsed && livingMatches.length === 0 && antliveMatches.length === 0) {
     if (cachedMatches) return cachedMatches;
     const fallback = buildFallbackMatchesResponse();
     recordAllowedHosts(fallback);
@@ -686,6 +786,8 @@ async function fetchAllSourcesFresh() {
     return fallback;
   }
   const extraGroups = [];
+  const antliveGroup = buildExtraGroup("Antilive", antliveMatches);
+  if (antliveGroup) extraGroups.push(antliveGroup);
   const livingGroup = buildExtraGroup("LivingInterior", livingMatches);
   if (livingGroup) extraGroups.push(livingGroup);
   const combinedSources = [
@@ -694,12 +796,13 @@ async function fetchAllSourcesFresh() {
   ];
   const combinedMatches = [
     ...baseParsed?.matches ?? [],
+    ...antliveMatches,
     ...livingMatches
   ];
   const payload = {
     updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     isFallback: !baseParsed,
-    totalChannelsRaw: (baseParsed?.totalChannelsRaw ?? 0) + livingMatches.length,
+    totalChannelsRaw: (baseParsed?.totalChannelsRaw ?? 0) + livingMatches.length + antliveMatches.length * 2,
     excludedVuaSanCoCount: baseParsed?.excludedVuaSanCoCount ?? 0,
     totalMatches: combinedMatches.length,
     liveMatches: combinedMatches.filter((m) => m.isLive).length,

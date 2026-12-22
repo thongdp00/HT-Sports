@@ -7,7 +7,12 @@ import JSZip from 'jszip';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 import { parseEasportM3u, isHostAllowedOrPublic } from './src/shared/m3uParser';
-import { parseLivingInteriorHtml } from './src/shared/extraScrapers';
+import {
+  parseLivingInteriorHtml,
+  buildAntliveMatches,
+  ANTLIVE_BLV_CHANNELS,
+  ANTLIVE_UA,
+} from './src/shared/extraScrapers';
 import { buildFallbackMatchesResponse } from './src/shared/fallbackMatches';
 import type { AndroidFileEntry, MatchItem, MatchesResponse, SourceGroup } from './src/shared/types';
 
@@ -31,12 +36,14 @@ const allowedStreamHosts = new Set<string>([
   'live05.wecile.app',
   'live05.yefpwmc.app',
   'livecdn321.cdnfastter.xyz',
+  'live02.sssjiwjs.app',
 ]);
 const allowedImageHosts = new Set<string>([
   'imgts.sportpulseapiz.com',
   'img.cltvap.cc',
   'apiv3.apifootball.com',
   'global-cdn.cdnx.tech',
+  'raw.githubusercontent.com',
 ]);
 
 async function fetchTextWithTimeout(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string> {
@@ -73,6 +80,34 @@ async function fetchLivingInteriorMatches(): Promise<MatchItem[]> {
     console.warn('LivingInterior fetch unavailable:', err instanceof Error ? err.message : String(err));
     return [];
   }
+}
+
+async function fetchAntliveMatches(): Promise<MatchItem[]> {
+  const liveIds = new Set<string>();
+  await Promise.allSettled(
+    ANTLIVE_BLV_CHANNELS.map(async (ch) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2200);
+      try {
+        const res = await fetch(ch.hlsUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { 'User-Agent': ANTLIVE_UA, Accept: '*/*' },
+        });
+        if (res.ok) {
+          const text = await res.text();
+          if (text.includes('#EXTM3U')) {
+            liveIds.add(ch.id);
+          }
+        }
+      } catch {
+        // Channel offline or timed out
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+  return buildAntliveMatches(liveIds);
 }
 
 function recordAllowedHosts(data: MatchesResponse): void {
@@ -112,7 +147,7 @@ function buildExtraGroup(name: string, groupMatches: MatchItem[]): SourceGroup |
 }
 
 async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
-  const [easportRes, livingRes] = await Promise.allSettled([
+  const [easportRes, livingRes, antliveRes] = await Promise.allSettled([
     fetchTextWithTimeout(
       EASPORT_URL,
       {
@@ -123,6 +158,7 @@ async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
       9000
     ),
     fetchLivingInteriorMatches(),
+    fetchAntliveMatches(),
   ]);
 
   let baseParsed: ReturnType<typeof parseEasportM3u> | null = null;
@@ -136,8 +172,9 @@ async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
   }
 
   const livingMatches = livingRes.status === 'fulfilled' ? livingRes.value : [];
+  const antliveMatches = antliveRes.status === 'fulfilled' ? antliveRes.value : buildAntliveMatches();
 
-  if (!baseParsed && livingMatches.length === 0) {
+  if (!baseParsed && livingMatches.length === 0 && antliveMatches.length === 0) {
     if (cachedMatches) return cachedMatches;
     const fallback = buildFallbackMatchesResponse();
     recordAllowedHosts(fallback);
@@ -147,6 +184,8 @@ async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
   }
 
   const extraGroups: SourceGroup[] = [];
+  const antliveGroup = buildExtraGroup('Antilive', antliveMatches);
+  if (antliveGroup) extraGroups.push(antliveGroup);
   const livingGroup = buildExtraGroup('LivingInterior', livingMatches);
   if (livingGroup) extraGroups.push(livingGroup);
 
@@ -156,13 +195,14 @@ async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
   ];
   const combinedMatches: MatchItem[] = [
     ...(baseParsed?.matches ?? []),
+    ...antliveMatches,
     ...livingMatches,
   ];
 
   const payload: MatchesResponse = {
     updatedAt: new Date().toISOString(),
     isFallback: !baseParsed,
-    totalChannelsRaw: (baseParsed?.totalChannelsRaw ?? 0) + livingMatches.length,
+    totalChannelsRaw: (baseParsed?.totalChannelsRaw ?? 0) + livingMatches.length + antliveMatches.length * 2,
     excludedVuaSanCoCount: baseParsed?.excludedVuaSanCoCount ?? 0,
     totalMatches: combinedMatches.length,
     liveMatches: combinedMatches.filter((m) => m.isLive).length,

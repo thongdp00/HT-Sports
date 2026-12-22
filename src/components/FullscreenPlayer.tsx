@@ -193,30 +193,59 @@ export function FullscreenPlayer({
     const isFlv = currentStream.format === 'flv' || /\.flv(\?|$)/i.test(lowerUrl);
 
     if (isHls && Hls.isSupported()) {
+      let cancelled = false;
+      let lastTime = -1;
+      let stuckTicks = 0;
+      let recoveryCount = 0;
+
       const config =
         networkProfile === 'weak'
           ? {
-              maxBufferLength: 45,
-              maxMaxBufferLength: 90,
-              liveSyncDurationCount: 4,
-              startLevel: 0,
-              fragLoadingMaxRetry: 6,
-              manifestLoadingMaxRetry: 5,
-              levelLoadingMaxRetry: 5,
+              maxBufferLength: 14,
+              maxMaxBufferLength: 28,
+              backBufferLength: 8,
+              liveSyncDurationCount: 2,
+              liveMaxLatencyDurationCount: 5,
+              maxLiveSyncPlaybackRate: 1.15,
+              maxBufferHole: 0.8,
+              nudgeOffset: 0.25,
+              nudgeMaxRetry: 8,
+              fragLoadingTimeOut: 12000,
+              manifestLoadingTimeOut: 8000,
+              levelLoadingTimeOut: 8000,
+              fragLoadingMaxRetry: 4,
+              manifestLoadingMaxRetry: 4,
+              levelLoadingMaxRetry: 4,
               lowLatencyMode: false,
             }
           : networkProfile === 'hd'
             ? {
-                maxBufferLength: 24,
-                maxMaxBufferLength: 48,
+                maxBufferLength: 12,
+                maxMaxBufferLength: 24,
+                backBufferLength: 6,
                 liveSyncDurationCount: 2,
+                liveMaxLatencyDurationCount: 4,
+                maxLiveSyncPlaybackRate: 1.15,
+                maxBufferHole: 0.6,
+                nudgeOffset: 0.2,
+                nudgeMaxRetry: 6,
+                fragLoadingTimeOut: 10000,
+                manifestLoadingTimeOut: 8000,
                 fragLoadingMaxRetry: 3,
-                lowLatencyMode: true,
+                lowLatencyMode: false,
               }
             : {
-                maxBufferLength: 30,
-                maxMaxBufferLength: 60,
-                liveSyncDurationCount: 3,
+                maxBufferLength: 14,
+                maxMaxBufferLength: 26,
+                backBufferLength: 8,
+                liveSyncDurationCount: 2,
+                liveMaxLatencyDurationCount: 5,
+                maxLiveSyncPlaybackRate: 1.15,
+                maxBufferHole: 0.8,
+                nudgeOffset: 0.25,
+                nudgeMaxRetry: 8,
+                fragLoadingTimeOut: 12000,
+                manifestLoadingTimeOut: 8000,
                 fragLoadingMaxRetry: 4,
                 lowLatencyMode: false,
               };
@@ -224,23 +253,94 @@ export function FullscreenPlayer({
       const hls = new Hls(config);
       hlsRef.current = hls;
 
+      const onPlaying = () => {
+        if (cancelled) return;
+        setPlaybackError(null);
+        setStatusText(`Đang phát · ${currentStream.label}`);
+      };
+      video.addEventListener('playing', onPlaying);
+
+      const watchdog = window.setInterval(() => {
+        if (cancelled || video.paused || video.ended) return;
+        const ct = video.currentTime;
+        if (lastTime >= 0 && Math.abs(ct - lastTime) < 0.08) {
+          stuckTicks += 1;
+          if (stuckTicks === 2) {
+            recoveryCount += 1;
+            // Nudge past tiny PTS holes or jump back onto the live edge
+            if (video.buffered.length > 0) {
+              const bufEnd = video.buffered.end(video.buffered.length - 1);
+              if (bufEnd - ct > 0.6) {
+                video.currentTime = Math.min(bufEnd - 0.3, hls.liveSyncPosition ?? bufEnd - 0.3);
+                video.play().catch(() => undefined);
+                setStatusText(`Đang đồng bộ lại luồng · ${currentStream.label}`);
+                return;
+              }
+            }
+            if (typeof hls.liveSyncPosition === 'number' && Number.isFinite(hls.liveSyncPosition)) {
+              video.currentTime = hls.liveSyncPosition;
+            }
+            hls.startLoad(-1);
+            video.play().catch(() => undefined);
+            setStatusText(`Đang khôi phục luồng · ${currentStream.label}`);
+          } else if (stuckTicks >= 4 || recoveryCount >= 2) {
+            if (streamIdx + 1 < match.streams.length) {
+              cancelled = true;
+              setStatusText('Luồng bị đứng hình, đang tự chuyển server mượt hơn…');
+              setStreamIdx((prev) => prev + 1);
+            } else {
+              hls.startLoad(-1);
+              stuckTicks = 0;
+              recoveryCount = 0;
+            }
+          }
+        } else {
+          lastTime = ct;
+          stuckTicks = 0;
+        }
+      }, 2000);
+
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (cancelled) return;
         setStatusText(`Đang phát · ${currentStream.label}`);
         video.play().catch(() => undefined);
       });
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            if (streamIdx + 1 < match.streams.length) {
-              setStatusText('Mạng yếu hoặc server lỗi, đang tự chuyển link dự phòng…');
-              setStreamIdx((prev) => prev + 1);
-            } else {
-              setPlaybackError('Không thể tải luồng phát trực tiếp từ máy chủ gốc. Vui lòng thử server hoặc trận khác.');
-              setStatusText('Tạm gián đoạn kết nối');
+        if (cancelled) return;
+        if (!data.fatal) {
+          if (
+            data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
+            data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
+          ) {
+            if (video.buffered.length > 0) {
+              const bufEnd = video.buffered.end(video.buffered.length - 1);
+              if (bufEnd - video.currentTime > 0.6) {
+                video.currentTime = Math.max(video.currentTime + 0.5, bufEnd - 0.5);
+              }
             }
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
+          } else if (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
+            hls.startLoad(-1);
+          }
+          return;
+        }
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          if (streamIdx + 1 < match.streams.length) {
+            cancelled = true;
+            setStatusText('Mạng yếu hoặc server lỗi, đang tự chuyển link dự phòng…');
+            setStreamIdx((prev) => prev + 1);
+          } else {
+            setPlaybackError('Không thể tải luồng phát trực tiếp từ máy chủ gốc. Vui lòng thử server hoặc trận khác.');
+            setStatusText('Tạm gián đoạn kết nối');
+          }
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+        } else {
+          if (streamIdx + 1 < match.streams.length) {
+            cancelled = true;
+            setStatusText('Codec không tương thích, đang chuyển server dự phòng…');
+            setStreamIdx((prev) => prev + 1);
           } else {
             setPlaybackError('Codec của luồng này không tương thích với trình duyệt. Vui lòng chọn server dự phòng.');
             setStatusText('Không tương thích codec');
@@ -250,6 +350,13 @@ export function FullscreenPlayer({
 
       hls.loadSource(proxyUrl);
       hls.attachMedia(video);
+
+      return () => {
+        cancelled = true;
+        window.clearInterval(watchdog);
+        video.removeEventListener('playing', onPlaying);
+        destroyEngines();
+      };
     } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = proxyUrl;
       video.play().catch(() => undefined);

@@ -37,6 +37,35 @@ class EasportScraper(
             "vua-san-co"
         )
 
+        private const val ANTLIVE_LOGO =
+            "https://raw.githubusercontent.com/quanlehong539/TVPub/refs/heads/main/AntLive_logo.webp"
+        private const val ANTLIVE_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
+
+        private val ANTLIVE_CHANNELS = listOf(
+            "18803049" to "MC Bé Soda",
+            "08630179" to "MC Minh Anh",
+            "81372019" to "MC Xuka",
+            "13089167" to "BLV AK47",
+            "33168120" to "BLV A Kim",
+            "05694781" to "BLV Bon",
+            "79717045" to "BLV Cháo Hành",
+            "85217803" to "BLV Chí Phèo",
+            "59907539" to "BLV Giàng A Hủ",
+            "00654178" to "BLV Gullit",
+            "02254511" to "BLV Hứa Văn Cường",
+            "03228629" to "BLV Hầu Ka",
+            "85342749" to "BLV Ji Chang Wook",
+            "56477455" to "BLV Kem",
+            "37324344" to "BLV Ken",
+            "84440961" to "BLV Lucky",
+            "37130641" to "BLV Lỏ",
+            "19312362" to "BLV No Name",
+            "31523779" to "BLV Sói Hoang",
+            "57057843" to "BLV Spidey",
+            "00580524" to "BLV Thạch Tú"
+        )
+
         private val PREFERRED_ORDER = listOf(
             "Cola TV",
             "Xôi Lạc Z TV",
@@ -49,6 +78,7 @@ class EasportScraper(
             "Chuối Chiên TV",
             "Sao Kê TV",
             "Live Football",
+            "Antilive",
             "LivingInterior"
         )
     }
@@ -65,10 +95,47 @@ class EasportScraper(
             }
 
             val baseGroups = parsePlaylist(rawM3u).toMutableList()
+            baseGroups.add(buildAntliveGroup())
             val living = fetchLivingInteriorGroup()
             if (living != null) baseGroups.add(living)
             baseGroups
         }
+
+    private fun buildAntliveGroup(): SourceGroup {
+        val headers = mapOf("User-Agent" to ANTLIVE_UA)
+        val items = ANTLIVE_CHANNELS.map { (id, name) ->
+            MatchItem(
+                id = "antilive_$id",
+                source = "Antilive",
+                sport = SportCategory.FOOTBALL,
+                isLive = false,
+                displayTime = "AntLive",
+                title = name,
+                teamA = name,
+                teamB = "AntLive",
+                logoUrl = ANTLIVE_LOGO,
+                logoBUrl = ANTLIVE_LOGO,
+                commentator = name,
+                streams = listOf(
+                    StreamOption(
+                        label = "$name · HLS",
+                        url = "https://live02.sssjiwjs.app/live/${id}_tsc.m3u8",
+                        format = "hls",
+                        headers = headers,
+                        isHd = true
+                    ),
+                    StreamOption(
+                        label = "$name · FLV (SV2)",
+                        url = "https://live02.sssjiwjs.app/live/${id}_tsc.flv",
+                        format = "flv",
+                        headers = headers,
+                        isHd = false
+                    )
+                )
+            )
+        }
+        return SourceGroup("Antilive", items)
+    }
 
     private fun fetchHtml(url: String, referer: String? = null): String? {
         return try {
@@ -308,12 +375,13 @@ class EasportScraper(
             }
         }
 
-        // Ưu tiên link HLS (.m3u8) trước FLV để ExoPlayer phát mượt & chuyển kênh nhanh
+        // Ưu tiên link HLS (.m3u8), đặc biệt _tsc.m3u8 (cửa sổ live rộng hơn ít đứng hình) trước FLV
         val grouped = matchMap.values
             .map { match ->
                 match.copy(
                     streams = match.streams.sortedWith(
                         compareByDescending<StreamOption> { it.format == "hls" }
+                            .thenByDescending { it.url.contains("_tsc.m3u8", ignoreCase = true) }
                             .thenByDescending { it.isHd }
                     )
                 )
