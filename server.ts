@@ -444,6 +444,7 @@ async function startServer(): Promise<void> {
         res.setHeader('Content-Type', isFlv ? 'video/x-flv' : (contentType || 'video/mp2t'));
         res.setHeader('Cache-Control', isFlv ? 'no-store' : 'public, max-age=10');
         res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders();
         const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream);
         nodeStream.on('error', () => {
           if (!res.headersSent) {

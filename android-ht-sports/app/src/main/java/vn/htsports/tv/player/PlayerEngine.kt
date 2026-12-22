@@ -190,14 +190,16 @@ object PlayerEngine {
         val mediaSource = when {
             isHls -> {
                 val targetOffset = when (currentProfile) {
-                    NetworkProfile.WEAK -> 4_000L
-                    NetworkProfile.AUTO -> 3_000L
+                    NetworkProfile.WEAK -> 3_500L
+                    NetworkProfile.AUTO -> 2_800L
                     NetworkProfile.HD -> 2_200L
                 }
                 val liveConfig = MediaItem.LiveConfiguration.Builder()
                     .setTargetOffsetMs(targetOffset)
                     .setMinOffsetMs(1_500L)
-                    .setMaxOffsetMs(9_000L)
+                    .setMaxOffsetMs(12_000L)
+                    .setMinPlaybackSpeed(0.96f)
+                    .setMaxPlaybackSpeed(1.04f)
                     .build()
                 val mediaItem = MediaItem.Builder()
                     .setUri(stream.url)

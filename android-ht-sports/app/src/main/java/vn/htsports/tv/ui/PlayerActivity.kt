@@ -23,8 +23,8 @@ import vn.htsports.tv.player.PlayerEngine
 
 /**
  * Màn hình phát video tự động phóng to toàn màn hình (Immersive Fullscreen)
- * - Bấm DPAD_UP/DOWN hoặc nút Kênh trước / sau để chuyển kênh không bị lag
- * - Bấm nút Server để đổi nhanh nguồn .m3u8 dự phòng
+ * - Bấm Back 1 lần quay lại danh sách chọn trận
+ * - Bấm nút Đổi server để chuyển nhanh nguồn FLV / HLS dự phòng
  */
 class PlayerActivity : AppCompatActivity() {
 
@@ -69,8 +69,6 @@ class PlayerActivity : AppCompatActivity() {
             ?: listOfNotNull(initialMatch)
         currentMatchIndex = playlist.indexOfFirst { it.id == initialMatch?.id }.coerceAtLeast(0)
 
-        findViewById<Button>(R.id.btnPrevChannel).setOnClickListener { switchMatch(-1) }
-        findViewById<Button>(R.id.btnNextChannel).setOnClickListener { switchMatch(1) }
         findViewById<Button>(R.id.btnSwitchServer).setOnClickListener { switchServer() }
         findViewById<Button>(R.id.btnBack).setOnClickListener { finish() }
 
@@ -148,7 +146,7 @@ class PlayerActivity : AppCompatActivity() {
             KeyEvent.KEYCODE_BUTTON_A -> {
                 if (overlayBar.visibility != View.VISIBLE) {
                     showOverlayTemporarily()
-                    findViewById<Button>(R.id.btnNextChannel).requestFocus()
+                    findViewById<Button>(R.id.btnSwitchServer).requestFocus()
                     true
                 } else {
                     super.onKeyDown(keyCode, event)

@@ -300,13 +300,14 @@ function parseEasportM3u(rawM3u) {
   }
   const matches = Array.from(matchMap.values()).map((match) => {
     const sortedStreams = [...match.streams].sort((a, b) => {
-      if (a.format !== b.format) {
-        if (a.format === "hls") return -1;
-        if (b.format === "hls") return 1;
+      const rank = (fmt) => fmt === "flv" ? 0 : fmt === "hls" ? 1 : 2;
+      const rankDiff = rank(a.format) - rank(b.format);
+      if (rankDiff !== 0) return rankDiff;
+      if (a.format === "hls") {
+        const aTsc = a.url.toLowerCase().includes("_tsc.m3u8");
+        const bTsc = b.url.toLowerCase().includes("_tsc.m3u8");
+        if (aTsc !== bTsc) return aTsc ? -1 : 1;
       }
-      const aTsc = a.url.toLowerCase().includes("_tsc.m3u8");
-      const bTsc = b.url.toLowerCase().includes("_tsc.m3u8");
-      if (aTsc !== bTsc) return aTsc ? -1 : 1;
       if (a.quality !== b.quality) {
         if (a.quality === "HD") return -1;
         if (b.quality === "HD") return 1;
@@ -492,7 +493,9 @@ function parseLivingInteriorHtml(html) {
     }
     if (streams.length === 0) continue;
     streams.sort((a, b) => {
-      if (a.format !== b.format) return a.format === "hls" ? -1 : 1;
+      const rank = (fmt) => fmt === "flv" ? 0 : fmt === "hls" ? 1 : 2;
+      const diff = rank(a.format) - rank(b.format);
+      if (diff !== 0) return diff;
       if (a.quality !== b.quality) return a.quality === "HD" ? -1 : 1;
       return 0;
     });
@@ -571,19 +574,19 @@ function buildAntliveMatches(liveChannelIds = /* @__PURE__ */ new Set()) {
       commentator: ch.name,
       streams: [
         {
-          id: `antilive-${ch.id}-hls`,
-          label: `${ch.name} \xB7 HLS`,
-          url: ch.hlsUrl,
-          format: "hls",
+          id: `antilive-${ch.id}-flv`,
+          label: `${ch.name} \xB7 FLV`,
+          url: ch.flvUrl,
+          format: "flv",
           headers,
           quality: "HD",
           commentator: ch.name
         },
         {
-          id: `antilive-${ch.id}-flv`,
-          label: `${ch.name} \xB7 FLV (SV2)`,
-          url: ch.flvUrl,
-          format: "flv",
+          id: `antilive-${ch.id}-hls`,
+          label: `${ch.name} \xB7 HLS (SV2)`,
+          url: ch.hlsUrl,
+          format: "hls",
           headers,
           quality: "AUTO",
           commentator: ch.name
@@ -1008,6 +1011,7 @@ async function startServer() {
         res.setHeader("Content-Type", isFlv ? "video/x-flv" : contentType || "video/mp2t");
         res.setHeader("Cache-Control", isFlv ? "no-store" : "public, max-age=10");
         res.setHeader("X-Accel-Buffering", "no");
+        res.flushHeaders();
         const nodeStream = Readable.fromWeb(upstream.body);
         nodeStream.on("error", () => {
           if (!res.headersSent) {

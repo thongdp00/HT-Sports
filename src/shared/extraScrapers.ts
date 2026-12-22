@@ -156,7 +156,9 @@ export function parseLivingInteriorHtml(html: string): MatchItem[] {
     if (streams.length === 0) continue;
 
     streams.sort((a, b) => {
-      if (a.format !== b.format) return a.format === 'hls' ? -1 : 1;
+      const rank = (fmt: StreamOption['format']) => (fmt === 'flv' ? 0 : fmt === 'hls' ? 1 : 2);
+      const diff = rank(a.format) - rank(b.format);
+      if (diff !== 0) return diff;
       if (a.quality !== b.quality) return a.quality === 'HD' ? -1 : 1;
       return 0;
     });
@@ -256,19 +258,19 @@ export function buildAntliveMatches(liveChannelIds: Set<string> = new Set()): Ma
       commentator: ch.name,
       streams: [
         {
-          id: `antilive-${ch.id}-hls`,
-          label: `${ch.name} · HLS`,
-          url: ch.hlsUrl,
-          format: 'hls',
+          id: `antilive-${ch.id}-flv`,
+          label: `${ch.name} · FLV`,
+          url: ch.flvUrl,
+          format: 'flv',
           headers,
           quality: 'HD',
           commentator: ch.name,
         },
         {
-          id: `antilive-${ch.id}-flv`,
-          label: `${ch.name} · FLV (SV2)`,
-          url: ch.flvUrl,
-          format: 'flv',
+          id: `antilive-${ch.id}-hls`,
+          label: `${ch.name} · HLS (SV2)`,
+          url: ch.hlsUrl,
+          format: 'hls',
           headers,
           quality: 'AUTO',
           commentator: ch.name,

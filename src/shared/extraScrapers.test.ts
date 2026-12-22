@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLivingInteriorHtml, buildAntliveMatches, ANTLIVE_UA, ANTLIVE_LOGO } from './extraScrapers';
 
-test('parses LivingInterior escaped Next.js payload with live scores and HLS before FLV', () => {
+test('parses LivingInterior escaped Next.js payload with live scores and FLV before HLS', () => {
   const payload = JSON.stringify({
     initialMatchBoard: {
       live: [
@@ -40,11 +40,11 @@ test('parses LivingInterior escaped Next.js payload with live scores and HLS bef
   assert.equal(items[0].scoreB, 1);
   assert.equal(items[0].logoA, 'https://global-cdn.cdnx.tech/home.png');
   assert.equal(items[0].logoB, 'https://global-cdn.cdnx.tech/away.png');
-  assert.equal(items[0].streams[0].format, 'hls');
-  assert.equal(items[0].streams[2].format, 'flv');
+  assert.equal(items[0].streams[0].format, 'flv');
+  assert.equal(items[0].streams[1].format, 'hls');
 });
 
-test('builds Antilive BLV list with HLS before FLV SV2, logo, UA, and live channels sorted first', () => {
+test('builds Antilive BLV list with FLV before HLS SV2, logo, UA, and live channels sorted first', () => {
   const items = buildAntliveMatches(new Set(['08630179', '81372019']));
   assert.equal(items.length, 21);
   assert.equal(items[0].source, 'Antilive');
@@ -55,8 +55,8 @@ test('builds Antilive BLV list with HLS before FLV SV2, logo, UA, and live chann
   assert.equal(items[2].isLive, false);
   assert.equal(items[0].logoA, ANTLIVE_LOGO);
   assert.equal(items[0].streams.length, 2);
-  assert.equal(items[0].streams[0].format, 'hls');
-  assert.equal(items[0].streams[1].format, 'flv');
+  assert.equal(items[0].streams[0].format, 'flv');
+  assert.equal(items[0].streams[1].format, 'hls');
   assert.equal(items[0].streams[0].headers['User-Agent'], ANTLIVE_UA);
 });
 

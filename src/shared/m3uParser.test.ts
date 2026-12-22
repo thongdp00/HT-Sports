@@ -40,16 +40,16 @@ test('strictly removes Vua Sân Cỏ TV entries regardless of accents or casing'
   assert.equal(result.matches.length, 3);
 });
 
-test('deduplicates multi-stream matches and puts HLS streams before FLV', () => {
+test('deduplicates multi-stream matches and puts FLV streams before HLS', () => {
   const result = parseEasportM3u(SAMPLE_M3U);
   const konyaspor = result.matches.find((m) => m.title.includes('Konyaspor'));
   assert.ok(konyaspor);
   assert.equal(konyaspor.isLive, true);
   assert.equal(konyaspor.streams.length, 2);
-  assert.equal(konyaspor.streams[0].format, 'hls');
-  assert.equal(konyaspor.streams[0].headers['Referer'], 'https://xlz.live/');
-  assert.equal(konyaspor.streams[0].headers['User-Agent'], 'CustomAgent/1.0');
-  assert.equal(konyaspor.streams[1].format, 'flv');
+  assert.equal(konyaspor.streams[0].format, 'flv');
+  assert.equal(konyaspor.streams[1].format, 'hls');
+  assert.equal(konyaspor.streams[1].headers['Referer'], 'https://xlz.live/');
+  assert.equal(konyaspor.streams[1].headers['User-Agent'], 'CustomAgent/1.0');
 });
 
 test('filters by sport, live/upcoming status, and search query', () => {

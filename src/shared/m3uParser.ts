@@ -392,16 +392,17 @@ export function parseEasportM3u(rawM3u: string): ParseEasportResult {
     currentHeaders = {};
   }
 
-  // Sort streams within each match: HLS first, prefer transcoded _tsc.m3u8 (wider live window), then HD
+  // Sort streams within each match: FLV first (continuous live stream), then HLS (_tsc.m3u8 preferred), then HD
   const matches = Array.from(matchMap.values()).map((match) => {
     const sortedStreams = [...match.streams].sort((a, b) => {
-      if (a.format !== b.format) {
-        if (a.format === 'hls') return -1;
-        if (b.format === 'hls') return 1;
+      const rank = (fmt: StreamOption['format']) => (fmt === 'flv' ? 0 : fmt === 'hls' ? 1 : 2);
+      const rankDiff = rank(a.format) - rank(b.format);
+      if (rankDiff !== 0) return rankDiff;
+      if (a.format === 'hls') {
+        const aTsc = a.url.toLowerCase().includes('_tsc.m3u8');
+        const bTsc = b.url.toLowerCase().includes('_tsc.m3u8');
+        if (aTsc !== bTsc) return aTsc ? -1 : 1;
       }
-      const aTsc = a.url.toLowerCase().includes('_tsc.m3u8');
-      const bTsc = b.url.toLowerCase().includes('_tsc.m3u8');
-      if (aTsc !== bTsc) return aTsc ? -1 : 1;
       if (a.quality !== b.quality) {
         if (a.quality === 'HD') return -1;
         if (b.quality === 'HD') return 1;

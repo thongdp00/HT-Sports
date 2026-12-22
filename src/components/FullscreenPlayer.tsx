@@ -3,7 +3,6 @@ import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import {
   ArrowLeft,
-  ChevronLeft,
   ChevronRight,
   Info,
   Maximize2,
@@ -196,20 +195,21 @@ export function FullscreenPlayer({
       let cancelled = false;
       let lastTime = -1;
       let stuckTicks = 0;
-      let recoveryCount = 0;
+      let reloadedOnce = false;
+      setStatusText(`Đang kết nối HLS · ${currentStream.label}`);
 
       const config =
         networkProfile === 'weak'
           ? {
-              maxBufferLength: 14,
-              maxMaxBufferLength: 28,
-              backBufferLength: 8,
-              liveSyncDurationCount: 2,
-              liveMaxLatencyDurationCount: 5,
-              maxLiveSyncPlaybackRate: 1.15,
-              maxBufferHole: 0.8,
-              nudgeOffset: 0.25,
-              nudgeMaxRetry: 8,
+              maxBufferLength: 16,
+              maxMaxBufferLength: 32,
+              backBufferLength: 4,
+              liveSyncDuration: 4,
+              liveMaxLatencyDuration: 12,
+              maxLiveSyncPlaybackRate: 1.05,
+              maxBufferHole: 1.0,
+              nudgeOffset: 0.3,
+              nudgeMaxRetry: 10,
               fragLoadingTimeOut: 12000,
               manifestLoadingTimeOut: 8000,
               levelLoadingTimeOut: 8000,
@@ -222,13 +222,13 @@ export function FullscreenPlayer({
             ? {
                 maxBufferLength: 12,
                 maxMaxBufferLength: 24,
-                backBufferLength: 6,
-                liveSyncDurationCount: 2,
-                liveMaxLatencyDurationCount: 4,
-                maxLiveSyncPlaybackRate: 1.15,
-                maxBufferHole: 0.6,
-                nudgeOffset: 0.2,
-                nudgeMaxRetry: 6,
+                backBufferLength: 4,
+                liveSyncDuration: 3,
+                liveMaxLatencyDuration: 9,
+                maxLiveSyncPlaybackRate: 1.05,
+                maxBufferHole: 0.8,
+                nudgeOffset: 0.25,
+                nudgeMaxRetry: 8,
                 fragLoadingTimeOut: 10000,
                 manifestLoadingTimeOut: 8000,
                 fragLoadingMaxRetry: 3,
@@ -236,13 +236,13 @@ export function FullscreenPlayer({
               }
             : {
                 maxBufferLength: 14,
-                maxMaxBufferLength: 26,
-                backBufferLength: 8,
-                liveSyncDurationCount: 2,
-                liveMaxLatencyDurationCount: 5,
-                maxLiveSyncPlaybackRate: 1.15,
-                maxBufferHole: 0.8,
-                nudgeOffset: 0.25,
+                maxMaxBufferLength: 28,
+                backBufferLength: 4,
+                liveSyncDuration: 3.5,
+                liveMaxLatencyDuration: 11,
+                maxLiveSyncPlaybackRate: 1.05,
+                maxBufferHole: 0.9,
+                nudgeOffset: 0.3,
                 nudgeMaxRetry: 8,
                 fragLoadingTimeOut: 12000,
                 manifestLoadingTimeOut: 8000,
@@ -260,43 +260,45 @@ export function FullscreenPlayer({
       };
       video.addEventListener('playing', onPlaying);
 
+      // Forward-only stall recovery: NEVER seek backwards to liveSyncPosition (that caused freeze->rewind loops)
       const watchdog = window.setInterval(() => {
         if (cancelled || video.paused || video.ended) return;
         const ct = video.currentTime;
         if (lastTime >= 0 && Math.abs(ct - lastTime) < 0.08) {
           stuckTicks += 1;
           if (stuckTicks === 2) {
-            recoveryCount += 1;
-            // Nudge past tiny PTS holes or jump back onto the live edge
             if (video.buffered.length > 0) {
               const bufEnd = video.buffered.end(video.buffered.length - 1);
-              if (bufEnd - ct > 0.6) {
-                video.currentTime = Math.min(bufEnd - 0.3, hls.liveSyncPosition ?? bufEnd - 0.3);
-                video.play().catch(() => undefined);
-                setStatusText(`Đang đồng bộ lại luồng · ${currentStream.label}`);
-                return;
+              if (bufEnd - ct > 0.8) {
+                const forwardTarget = Math.min(bufEnd - 0.25, ct + 1.0);
+                if (forwardTarget > ct + 0.1) {
+                  video.currentTime = forwardTarget;
+                  video.play().catch(() => undefined);
+                  setStatusText(`Đang vượt đoạn khựng · ${currentStream.label}`);
+                  return;
+                }
               }
             }
-            if (typeof hls.liveSyncPosition === 'number' && Number.isFinite(hls.liveSyncPosition)) {
-              video.currentTime = hls.liveSyncPosition;
+            if (!reloadedOnce) {
+              reloadedOnce = true;
+              hls.startLoad();
+              video.play().catch(() => undefined);
+              setStatusText(`Đang tải tiếp luồng · ${currentStream.label}`);
             }
-            hls.startLoad(-1);
-            video.play().catch(() => undefined);
-            setStatusText(`Đang khôi phục luồng · ${currentStream.label}`);
-          } else if (stuckTicks >= 4 || recoveryCount >= 2) {
+          } else if (stuckTicks >= 4) {
             if (streamIdx + 1 < match.streams.length) {
               cancelled = true;
-              setStatusText('Luồng bị đứng hình, đang tự chuyển server mượt hơn…');
+              setStatusText('Luồng HLS bị đứng hình, đang tự chuyển server mượt hơn…');
               setStreamIdx((prev) => prev + 1);
             } else {
-              hls.startLoad(-1);
+              hls.startLoad();
               stuckTicks = 0;
-              recoveryCount = 0;
             }
           }
         } else {
           lastTime = ct;
           stuckTicks = 0;
+          reloadedOnce = false;
         }
       }, 2000);
 
@@ -315,12 +317,13 @@ export function FullscreenPlayer({
           ) {
             if (video.buffered.length > 0) {
               const bufEnd = video.buffered.end(video.buffered.length - 1);
-              if (bufEnd - video.currentTime > 0.6) {
-                video.currentTime = Math.max(video.currentTime + 0.5, bufEnd - 0.5);
+              const nextTime = Math.min(bufEnd - 0.25, video.currentTime + 0.5);
+              if (nextTime > video.currentTime + 0.08) {
+                video.currentTime = nextTime;
               }
             }
           } else if (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
-            hls.startLoad(-1);
+            hls.startLoad();
           }
           return;
         }
@@ -363,6 +366,9 @@ export function FullscreenPlayer({
       setStatusText(`Đang phát · ${currentStream.label}`);
     } else if (isFlv && mpegts.isSupported()) {
       let cancelled = false;
+      let lastTime = -1;
+      let stuckTicks = 0;
+
       const flvPlayer = mpegts.createPlayer(
         {
           type: 'flv',
@@ -373,11 +379,12 @@ export function FullscreenPlayer({
         {
           enableWorker: false,
           enableStashBuffer: networkProfile === 'weak',
-          stashInitialSize: networkProfile === 'weak' ? 384 : 128,
+          stashInitialSize: networkProfile === 'weak' ? 384 : 192,
+          liveBufferLatencyChasing: false,
           lazyLoad: false,
           autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: 20,
-          autoCleanupMinBackwardDuration: 10,
+          autoCleanupMaxBackwardDuration: 15,
+          autoCleanupMinBackwardDuration: 8,
         }
       );
       mpegtsRef.current = flvPlayer;
@@ -388,6 +395,30 @@ export function FullscreenPlayer({
         setStatusText(`Đang phát FLV · ${currentStream.label}`);
       };
       video.addEventListener('playing', onPlaying);
+
+      const watchdog = window.setInterval(() => {
+        if (cancelled || video.paused || video.ended) return;
+        const ct = video.currentTime;
+        if (lastTime >= 0 && Math.abs(ct - lastTime) < 0.08) {
+          stuckTicks += 1;
+          if (stuckTicks === 2 && video.buffered.length > 0) {
+            const bufEnd = video.buffered.end(video.buffered.length - 1);
+            if (bufEnd - ct > 1.0) {
+              video.currentTime = Math.min(bufEnd - 0.3, ct + 1.0);
+              video.play().catch(() => undefined);
+              return;
+            }
+          }
+          if (stuckTicks >= 5 && streamIdx + 1 < match.streams.length) {
+            cancelled = true;
+            setStatusText('Luồng FLV tạm đứng hình, đang chuyển server dự phòng…');
+            setStreamIdx((prev) => prev + 1);
+          }
+        } else {
+          lastTime = ct;
+          stuckTicks = 0;
+        }
+      }, 2000);
 
       flvPlayer.on(mpegts.Events.ERROR, (errorType) => {
         if (cancelled) return;
@@ -412,6 +443,7 @@ export function FullscreenPlayer({
 
       return () => {
         cancelled = true;
+        window.clearInterval(watchdog);
         video.removeEventListener('playing', onPlaying);
         destroyEngines();
       };
@@ -567,31 +599,12 @@ export function FullscreenPlayer({
         </div>
       )}
 
-      {/* Bottom quick channel & weak-Wi-Fi switcher */}
+      {/* Bottom server & weak-Wi-Fi switcher */}
       <div
-        className={`absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-5 py-4 flex flex-wrap items-center justify-between gap-3 transition-opacity duration-200 ${
+        className={`absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-5 py-4 flex flex-wrap items-center justify-end gap-3 transition-opacity duration-200 ${
           controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => stepMatch(-1)}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            Kênh trước
-          </button>
-          <button
-            type="button"
-            onClick={() => stepMatch(1)}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Kênh tiếp
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-
         <div className="flex flex-wrap items-center gap-2">
           {match.streams.map((s, idx) => (
             <button

@@ -118,16 +118,16 @@ class EasportScraper(
                 commentator = name,
                 streams = listOf(
                     StreamOption(
-                        label = "$name · HLS",
-                        url = "https://live02.sssjiwjs.app/live/${id}_tsc.m3u8",
-                        format = "hls",
+                        label = "$name · FLV",
+                        url = "https://live02.sssjiwjs.app/live/${id}_tsc.flv",
+                        format = "flv",
                         headers = headers,
                         isHd = true
                     ),
                     StreamOption(
-                        label = "$name · FLV (SV2)",
-                        url = "https://live02.sssjiwjs.app/live/${id}_tsc.flv",
-                        format = "flv",
+                        label = "$name · HLS (SV2)",
+                        url = "https://live02.sssjiwjs.app/live/${id}_tsc.m3u8",
+                        format = "hls",
                         headers = headers,
                         isHd = false
                     )
@@ -209,6 +209,11 @@ class EasportScraper(
                 if (streams.isEmpty()) continue
                 val scoreA = if (isLive && obj.has("homeScores")) obj.optInt("homeScores") else null
                 val scoreB = if (isLive && obj.has("awayScores")) obj.optInt("awayScores") else null
+                val sortedLivingStreams = streams.distinctBy { it.url }.sortedWith(
+                    compareByDescending<StreamOption> { it.format == "flv" }
+                        .thenByDescending { it.format == "hls" }
+                        .thenByDescending { it.isHd }
+                )
                 items.add(
                     MatchItem(
                         id = "living_${obj.optString("matchId")}",
@@ -223,8 +228,8 @@ class EasportScraper(
                         logoBUrl = awayObj?.optString("logo")?.ifBlank { null },
                         scoreA = scoreA,
                         scoreB = scoreB,
-                        commentator = streams.firstOrNull()?.label,
-                        streams = streams.distinctBy { it.url }
+                        commentator = sortedLivingStreams.firstOrNull()?.label,
+                        streams = sortedLivingStreams
                     )
                 )
             }
@@ -375,12 +380,13 @@ class EasportScraper(
             }
         }
 
-        // Ưu tiên link HLS (.m3u8), đặc biệt _tsc.m3u8 (cửa sổ live rộng hơn ít đứng hình) trước FLV
+        // Ưu tiên link FLV (luồng liên tục ít bị lặp khung hình), sau đó đến HLS (_tsc.m3u8 ưu tiên hơn raw)
         val grouped = matchMap.values
             .map { match ->
                 match.copy(
                     streams = match.streams.sortedWith(
-                        compareByDescending<StreamOption> { it.format == "hls" }
+                        compareByDescending<StreamOption> { it.format == "flv" }
+                            .thenByDescending { it.format == "hls" }
                             .thenByDescending { it.url.contains("_tsc.m3u8", ignoreCase = true) }
                             .thenByDescending { it.isHd }
                     )

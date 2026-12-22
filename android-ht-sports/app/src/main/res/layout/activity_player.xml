@@ -53,20 +53,6 @@
                 android:text="Quay lại" />
 
             <Button
-                android:id="@+id/btnPrevChannel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="Kênh trước" />
-
-            <Button
-                android:id="@+id/btnNextChannel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="Kênh tiếp" />
-
-            <Button
                 android:id="@+id/btnSwitchServer"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
