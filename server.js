@@ -648,10 +648,12 @@ dotenv.config();
 var EASPORT_URL = "https://livesport.io.vn/easport";
 var LIVING_INTERIOR_URL = "https://www.livinginterior.in/";
 var BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-var CACHE_TTL_MS = 9e4;
+var CACHE_TTL_MS = 3e4;
+var AUTO_REFRESH_INTERVAL_MS = 3e4;
 var ANDROID_DIR = path.resolve(process.cwd(), "android-ht-sports");
 var LOGO_FILE = path.resolve(process.cwd(), "public/assets/aistudio/HT_Sports_6f1011dc.webp");
 var cachedMatches = null;
+var lastValidEasportParsed = null;
 var cacheTimestamp = 0;
 var inflightFetch = null;
 var allowedStreamHosts = /* @__PURE__ */ new Set([
@@ -674,9 +676,14 @@ async function fetchTextWithTimeout(url, headers, timeoutMs) {
   try {
     const res = await fetch(url, {
       method: "GET",
+      cache: "no-store",
       redirect: "follow",
       signal: controller.signal,
-      headers
+      headers: {
+        "Cache-Control": "no-cache",
+        Pragma: "no-cache",
+        ...headers
+      }
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
@@ -773,13 +780,19 @@ async function fetchAllSourcesFresh() {
     fetchAntliveMatches()
   ]);
   let baseParsed = null;
+  let easportFresh = false;
   if (easportRes.status === "fulfilled") {
     const text = easportRes.value;
     if (text.includes("#EXTM3U") || text.includes("#EXTINF")) {
       baseParsed = parseEasportM3u(text);
+      lastValidEasportParsed = baseParsed;
+      easportFresh = true;
     }
   } else {
     console.warn("Easport live fetch unavailable:", easportRes.reason instanceof Error ? easportRes.reason.message : String(easportRes.reason));
+  }
+  if (!baseParsed && lastValidEasportParsed) {
+    baseParsed = lastValidEasportParsed;
   }
   const livingMatches = livingRes.status === "fulfilled" ? livingRes.value : [];
   const antliveMatches = antliveRes.status === "fulfilled" ? antliveRes.value : buildAntliveMatches();
@@ -807,7 +820,7 @@ async function fetchAllSourcesFresh() {
   ];
   const payload = {
     updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    isFallback: !baseParsed,
+    isFallback: !easportFresh && !baseParsed,
     totalChannelsRaw: (baseParsed?.totalChannelsRaw ?? 0) + livingMatches.length + antliveMatches.length * 2,
     excludedVuaSanCoCount: baseParsed?.excludedVuaSanCoCount ?? 0,
     totalMatches: combinedMatches.length,
@@ -913,7 +926,9 @@ async function startServer() {
   app.get("/api/matches", async (req, res) => {
     const force = req.query.refresh === "1";
     const data = await getMatches(force);
-    res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.json(data);
   });
   app.get("/api/image-proxy", async (req, res) => {
@@ -951,13 +966,12 @@ async function startServer() {
       clearTimeout(timer);
     }
   });
-  app.get("/api/stream-proxy", async (req, res) => {
+  const buildForwardStreamRequest = (req) => {
     const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
     const ref = typeof req.query.ref === "string" ? req.query.ref.slice(0, 512) : "";
     const ua = typeof req.query.ua === "string" ? req.query.ua.slice(0, 512) : "";
     if (!rawUrl || !isHostAllowedOrPublic(rawUrl, allowedStreamHosts)) {
-      res.status(400).json({ error: "Stream host is not permitted" });
-      return;
+      return null;
     }
     let safeRef = "";
     if (ref) {
@@ -981,6 +995,56 @@ async function startServer() {
       } catch {
       }
     }
+    return { rawUrl, safeRef, ua, forwardHeaders };
+  };
+  app.get("/api/stream-check", async (req, res) => {
+    const reqInfo = buildForwardStreamRequest(req);
+    if (!reqInfo) {
+      res.json({ ok: false, status: 400, reason: "disallowed_host" });
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5e3);
+    let clientClosed = false;
+    res.on("close", () => {
+      clientClosed = true;
+      clearTimeout(timer);
+      controller.abort();
+    });
+    try {
+      const upstream = await fetch(reqInfo.rawUrl, {
+        method: "GET",
+        signal: controller.signal,
+        redirect: "follow",
+        headers: reqInfo.forwardHeaders
+      });
+      clearTimeout(timer);
+      const blockReason = upstream.headers.get("x-block-reason") || void 0;
+      upstream.body?.cancel().catch(() => void 0);
+      controller.abort();
+      if (!clientClosed && !res.headersSent) {
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+          ok: upstream.ok,
+          status: upstream.status,
+          ...blockReason ? { reason: blockReason } : {}
+        });
+      }
+    } catch {
+      clearTimeout(timer);
+      if (!clientClosed && !res.headersSent) {
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ ok: false, status: 0, reason: "unreachable" });
+      }
+    }
+  });
+  app.get("/api/stream-proxy", async (req, res) => {
+    const reqInfo = buildForwardStreamRequest(req);
+    if (!reqInfo) {
+      res.status(400).json({ error: "Stream host is not permitted" });
+      return;
+    }
+    const { rawUrl, safeRef, ua, forwardHeaders } = reqInfo;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1e4);
     let clientClosed = false;
@@ -1077,7 +1141,11 @@ async function startServer() {
       res.status(500).json({ error: "Failed to package Android project ZIP" });
     }
   });
-  void getMatches(false);
+  void getMatches(true);
+  const autoRefreshTimer = setInterval(() => {
+    void getMatches(true).catch(() => void 0);
+  }, AUTO_REFRESH_INTERVAL_MS);
+  autoRefreshTimer.unref?.();
   const isProd = process.env.NODE_ENV === "production";
   if (!isProd) {
     const vite = await createViteServer({

@@ -5,9 +5,13 @@ import android.os.Bundle
 import android.view.View
 import android.widget.ProgressBar
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import vn.htsports.tv.HTSportsApp
 import vn.htsports.tv.R
@@ -19,6 +23,10 @@ import vn.htsports.tv.model.SportCategory
 
 class MainActivity : AppCompatActivity() {
 
+    private companion object {
+        const val AUTO_REFRESH_INTERVAL_MS = 30_000L
+    }
+
     private lateinit var scraper: EasportScraper
     private lateinit var sourceRowAdapter: SourceRowAdapter
     private lateinit var sourceRecycler: RecyclerView
@@ -27,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     private var allGroups: List<SourceGroup> = emptyList()
     private var selectedSport: SportCategory = SportCategory.FOOTBALL
     private var didSetInitialFocus = false
+    private var isRefreshingMatches = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,15 +81,43 @@ class MainActivity : AppCompatActivity() {
         sourceRecycler.itemAnimator = null
         sourceRecycler.setItemViewCacheSize(2)
 
-        loadMatches(forceRefresh = false)
+        // Hiển thị cache cục bộ ngay lập tức (nếu có) rồi luôn tự làm mới nguồn easport trong nền
+        lifecycleScope.launch {
+            val cached = scraper.loadCachedGroups()
+            if (cached.isNotEmpty() && allGroups.isEmpty()) {
+                allGroups = cached
+                SessionPlaylistStore.update(allGroups.flatMap { it.matches })
+                applyFilter()
+            }
+        }
+
+        // Tự động làm mới nguồn https://livesport.io.vn/easport mỗi 30 giây khi màn hình đang mở
+        // (tự tạm dừng khi đang xem PlayerActivity hoặc ẩn app để tiết kiệm RAM/CPU TV Box)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (isActive) {
+                    loadMatches(forceRefresh = true, showSpinner = allGroups.isEmpty())
+                    delay(AUTO_REFRESH_INTERVAL_MS)
+                }
+            }
+        }
     }
 
-    private fun loadMatches(forceRefresh: Boolean) {
-        loadingSpinner.visibility = View.VISIBLE
-        lifecycleScope.launch {
-            allGroups = scraper.loadSourceGroups(forceRefresh)
-            SessionPlaylistStore.update(allGroups.flatMap { it.matches })
-            applyFilter()
+    private suspend fun loadMatches(forceRefresh: Boolean, showSpinner: Boolean = false) {
+        if (isRefreshingMatches) return
+        isRefreshingMatches = true
+        if (showSpinner) {
+            loadingSpinner.visibility = View.VISIBLE
+        }
+        try {
+            val freshGroups = scraper.loadSourceGroups(forceRefresh)
+            if (freshGroups.isNotEmpty() || allGroups.isEmpty()) {
+                allGroups = freshGroups
+                SessionPlaylistStore.update(allGroups.flatMap { it.matches })
+                applyFilter()
+            }
+        } finally {
+            isRefreshingMatches = false
             loadingSpinner.visibility = View.GONE
         }
     }

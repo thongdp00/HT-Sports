@@ -3,6 +3,7 @@ package vn.htsports.tv.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import vn.htsports.tv.model.MatchItem
@@ -86,10 +87,19 @@ class EasportScraper(
         )
     }
 
-    suspend fun loadSourceGroups(forceRefresh: Boolean = false): List<SourceGroup> =
+    suspend fun loadCachedGroups(): List<SourceGroup> = withContext(Dispatchers.IO) {
+        if (!cacheFile.exists()) return@withContext emptyList()
+        val cached = runCatching { cacheFile.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
+        if (cached.isBlank()) return@withContext emptyList()
+        val baseGroups = parsePlaylist(cached).toMutableList()
+        baseGroups.add(buildAntliveGroup())
+        baseGroups
+    }
+
+    suspend fun loadSourceGroups(forceRefresh: Boolean = true): List<SourceGroup> =
         withContext(Dispatchers.IO) {
             val freshCacheAvailable =
-                cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified()) < 90_000
+                cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified()) < 30_000L
 
             val rawM3u = if (!forceRefresh && freshCacheAvailable) {
                 cacheFile.readText(Charsets.UTF_8)
@@ -244,6 +254,9 @@ class EasportScraper(
         return try {
             val request = Request.Builder()
                 .url(SOURCE_URL)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Cache-Control", "no-cache")
+                .header("Pragma", "no-cache")
                 .header("User-Agent", IPTV_UA)
                 .header("Accept", "*/*")
                 .build()

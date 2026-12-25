@@ -22,6 +22,9 @@ const CATEGORIES: { id: SportId; label: string }[] = [
 const CACHE_STORAGE_KEY = 'ht_sports_matches_cache_v1';
 const PROFILE_STORAGE_KEY = 'ht_sports_net_profile_v1';
 
+const AUTO_REFRESH_INTERVAL_MS = 30_000;
+const FOCUS_REFRESH_MIN_AGE_MS = 10_000;
+
 export default function App() {
   const [data, setData] = useState<MatchesResponse | null>(() => {
     try {
@@ -39,6 +42,9 @@ export default function App() {
   const [selectedSport, setSelectedSport] = useState<SportId>('football');
   const [activeMatch, setActiveMatch] = useState<MatchItem | null>(null);
   const lastMatchIdRef = useRef<string | null>(null);
+  const hasDataRef = useRef<boolean>(Boolean(data));
+  const inFlightRef = useRef<boolean>(false);
+  const lastUpdatedAtRef = useRef<number>(0);
 
   const [networkProfile, setNetworkProfile] = useState<NetworkProfile>(() => {
     try {
@@ -50,33 +56,81 @@ export default function App() {
     return 'weak';
   });
 
-  const fetchMatches = async (force = false) => {
-    if (force) setRefreshing(true);
-    else if (!data) setLoading(true);
-    setErrorMsg(null);
+  useEffect(() => {
+    hasDataRef.current = Boolean(data);
+  }, [data]);
+
+  const fetchMatches = async (force = true, options?: { silent?: boolean }) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      if (force) setRefreshing(true);
+      else if (!hasDataRef.current) setLoading(true);
+    }
+    if (!silent) setErrorMsg(null);
     try {
       const url = force ? '/api/matches?refresh=1' : '/api/matches';
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as MatchesResponse;
-      setData(json);
-      try {
-        localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(json));
-      } catch {
-        // Ignore quota errors
+      lastUpdatedAtRef.current = Date.now();
+      if (json.sources.length > 0 || !hasDataRef.current) {
+        setData(json);
+        hasDataRef.current = true;
+        setErrorMsg(null);
+        try {
+          localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(json));
+        } catch {
+          // Ignore quota errors
+        }
       }
     } catch {
-      if (!data) {
+      if (!hasDataRef.current) {
         setErrorMsg('Không thể tải danh sách trận đấu lúc này. Hãy kiểm tra mạng và thử lại.');
       }
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
-      setRefreshing(false);
+      if (!silent) setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    void fetchMatches(false);
+    void fetchMatches(true, { silent: true });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchMatches(true, { silent: true });
+      }
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    const onVisibilityOrFocus = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastUpdatedAtRef.current >= FOCUS_REFRESH_MIN_AGE_MS
+      ) {
+        void fetchMatches(true, { silent: true });
+      }
+    };
+
+    const onOnline = () => {
+      void fetchMatches(true, { silent: true });
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      window.removeEventListener('online', onOnline);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

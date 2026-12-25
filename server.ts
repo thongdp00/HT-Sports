@@ -22,11 +22,13 @@ const EASPORT_URL = 'https://livesport.io.vn/easport';
 const LIVING_INTERIOR_URL = 'https://www.livinginterior.in/';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-const CACHE_TTL_MS = 90_000;
+const CACHE_TTL_MS = 30_000;
+const AUTO_REFRESH_INTERVAL_MS = 30_000;
 const ANDROID_DIR = path.resolve(process.cwd(), 'android-ht-sports');
 const LOGO_FILE = path.resolve(process.cwd(), 'public/assets/aistudio/HT_Sports_6f1011dc.webp');
 
 let cachedMatches: MatchesResponse | null = null;
+let lastValidEasportParsed: ReturnType<typeof parseEasportM3u> | null = null;
 let cacheTimestamp = 0;
 let inflightFetch: Promise<MatchesResponse> | null = null;
 
@@ -52,9 +54,14 @@ async function fetchTextWithTimeout(url: string, headers: Record<string, string>
   try {
     const res = await fetch(url, {
       method: 'GET',
+      cache: 'no-store',
       redirect: 'follow',
       signal: controller.signal,
-      headers,
+      headers: {
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+        ...headers,
+      },
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
@@ -162,13 +169,21 @@ async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
   ]);
 
   let baseParsed: ReturnType<typeof parseEasportM3u> | null = null;
+  let easportFresh = false;
   if (easportRes.status === 'fulfilled') {
     const text = easportRes.value;
     if (text.includes('#EXTM3U') || text.includes('#EXTINF')) {
       baseParsed = parseEasportM3u(text);
+      lastValidEasportParsed = baseParsed;
+      easportFresh = true;
     }
   } else {
     console.warn('Easport live fetch unavailable:', easportRes.reason instanceof Error ? easportRes.reason.message : String(easportRes.reason));
+  }
+
+  // Keep last valid easport list during transient network blips instead of wiping rows
+  if (!baseParsed && lastValidEasportParsed) {
+    baseParsed = lastValidEasportParsed;
   }
 
   const livingMatches = livingRes.status === 'fulfilled' ? livingRes.value : [];
@@ -201,7 +216,7 @@ async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
 
   const payload: MatchesResponse = {
     updatedAt: new Date().toISOString(),
-    isFallback: !baseParsed,
+    isFallback: !easportFresh && !baseParsed,
     totalChannelsRaw: (baseParsed?.totalChannelsRaw ?? 0) + livingMatches.length + antliveMatches.length * 2,
     excludedVuaSanCoCount: baseParsed?.excludedVuaSanCoCount ?? 0,
     totalMatches: combinedMatches.length,
@@ -219,7 +234,8 @@ async function fetchAllSourcesFresh(): Promise<MatchesResponse> {
 
 async function getMatches(forceRefresh = false): Promise<MatchesResponse> {
   const now = Date.now();
-  if (!forceRefresh && cachedMatches && now - cacheTimestamp < CACHE_TTL_MS) {
+  const effectiveTtl = lastValidEasportParsed ? CACHE_TTL_MS : 5_000;
+  if (!forceRefresh && cachedMatches && now - cacheTimestamp < effectiveTtl) {
     return cachedMatches;
   }
   if (!inflightFetch) {
@@ -322,7 +338,9 @@ async function startServer(): Promise<void> {
   app.get('/api/matches', async (req, res) => {
     const force = req.query.refresh === '1';
     const data = await getMatches(force);
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.json(data);
   });
 
@@ -568,8 +586,12 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Warm the cache on boot without blocking server start
-  void getMatches(false);
+  // Warm cache on boot and continuously auto-refresh easport in the background
+  void getMatches(true);
+  const autoRefreshTimer = setInterval(() => {
+    void getMatches(true).catch(() => undefined);
+  }, AUTO_REFRESH_INTERVAL_MS);
+  autoRefreshTimer.unref?.();
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
